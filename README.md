@@ -84,7 +84,9 @@ Zum Start das lokal gebaute Windows-x64-ZIP vollständig entpacken und `MavenDep
 
 ## GitHub-Release veröffentlichen
 
-`pwsh -File scripts/veroeffentliche-version.ps1` zeigt eine Vorschau. Mit `-Publish` pusht das Skript zuerst die vorhandenen Commits des lokalen Standardbranches zu GitHub. Bei einer Snapshot-Version erstellt es danach den Release-Commit und pusht ihn gemeinsam mit dem Release-Tag. Für ein weiteres Release eine neue POM-Version verwenden. [Release-Workflow](.github/workflows/release.yml)
+`pwsh -File scripts/veroeffentliche-version.ps1` zeigt die geplante Version, den Tag und den nächsten Snapshot. Mit `-Publish` macht das Skript aus `0.1.2-SNAPSHOT` die Release-Version `0.1.2`, erstellt den Release-Commit und pusht den Standardbranch samt Tag `v0.1.2` atomar zu GitHub. Sobald der Push gelingt, schreibt es `0.1.3-SNAPSHOT` lokal in die POM. Diese Änderung bleibt uncommittet. [Release-Workflow](.github/workflows/release.yml)
+
+Der lokale Standardbranch muss den GitHub-Stand enthalten und kann eigene Commits voraus sein. Als einzige uncommittete Änderung ist die Projektversion in der POM zulässig. Lehnt GitHub den Push ab, bleiben der vorbereitete Release-Commit und der Tag lokal zur Prüfung erhalten.
 
 ## Diagnose und Grenzen
 
