@@ -45,13 +45,18 @@ try {
         Invoke-TestGit add -- pom.xml scripts
         Invoke-TestGit commit -qm 'Snapshot fixture'
         Invoke-TestGit push -q $remote main
+        $initialRemote = Invoke-TestGit rev-parse HEAD
+        Set-Content -LiteralPath 'development.txt' -Value 'Local changes to publish first.'
+        Invoke-TestGit add -- development.txt
+        Invoke-TestGit commit -qm 'Local development commit'
         $initial = Invoke-TestGit rev-parse HEAD
         $originalHash = (Get-FileHash -LiteralPath $pom).Hash
         Set-Content -LiteralPath 'untracked.txt' -Value 'Keep this file.'
 
         @(& ./scripts/veroeffentliche-version.ps1) | Out-Null
-        if ((Get-FileHash -LiteralPath $pom).Hash -ne $originalHash -or (Invoke-TestGit rev-parse HEAD) -cne $initial) {
-            throw 'The preview changed the working tree or HEAD.'
+        if ((Get-FileHash -LiteralPath $pom).Hash -ne $originalHash -or (Invoke-TestGit rev-parse HEAD) -cne $initial -or
+            (Invoke-TestGit --git-dir $remote rev-parse main) -cne $initialRemote) {
+            throw 'The preview changed the working tree, HEAD or remote branch.'
         }
 
         $hook = Join-Path $remote 'hooks/update'
@@ -60,6 +65,18 @@ try {
             & chmod +x $hook
             if ($LASTEXITCODE -ne 0) { throw 'Could not enable the isolated Git update hook.' }
         }
+        $branchPushFailed = $false
+        try { & ./scripts/veroeffentliche-version.ps1 -Publish } catch {
+            if ($_.Exception.Message -notlike '*Standardbranch-Push fehlgeschlagen*') { throw }
+            $branchPushFailed = $true
+        }
+        if (-not $branchPushFailed -or (Invoke-TestGit --git-dir $remote rev-parse main) -cne $initialRemote -or
+            (Invoke-TestGit rev-parse HEAD) -cne $initial -or (Invoke-TestGit tag --list) -or
+            (Get-FileHash -LiteralPath $pom).Hash -ne $originalHash) {
+            throw 'A rejected first push must leave the POM, local HEAD and tags unchanged.'
+        }
+
+        [IO.File]::WriteAllText($hook, ('#!/bin/sh' + "`n" + ('test "$1" != refs/heads/main || test "$3" = ' + $initial) + "`n"), (New-Object Text.UTF8Encoding($false)))
         $pushFailed = $false
         try { & ./scripts/veroeffentliche-version.ps1 -Publish } catch {
             if ($_.Exception.Message -notlike '*Tag-Push fehlgeschlagen*') { throw }
@@ -67,7 +84,7 @@ try {
         }
         if (-not $pushFailed -or (Invoke-TestGit --git-dir $remote rev-parse main) -cne $initial -or
             (Invoke-TestGit --git-dir $remote tag --list)) {
-            throw 'A rejected atomic push must preserve the remote branch and leave the remote tag uncreated.'
+            throw 'The first push must publish the development commit even if the subsequent atomic release push fails.'
         }
         $release = Invoke-TestGit rev-parse HEAD
         $expected = $snapshot.Replace('  <version>1.2.3-SNAPSHOT</version>', '  <version>1.2.3</version>')
@@ -88,16 +105,29 @@ try {
         & ./scripts/veroeffentliche-version.ps1 -Publish
         if ((Invoke-TestGit rev-parse HEAD) -cne $release) { throw 'Repeating a published release must preserve HEAD.' }
 
+        Set-Content -LiteralPath 'development.txt' -Value 'Fix after a previously tagged version.'
+        Invoke-TestGit commit -qm 'Local fix after the previous tag' -- development.txt
+        $fix = Invoke-TestGit rev-parse HEAD
+        $oldTagRejected = $false
+        try { & ./scripts/veroeffentliche-version.ps1 -Publish } catch {
+            if ($_.Exception.Message -notlike '*verweist auf einen anderen Release-Stand*') { throw }
+            $oldTagRejected = $true
+        }
+        if (-not $oldTagRejected -or (Invoke-TestGit --git-dir $remote rev-parse main) -cne $fix -or
+            (Invoke-TestGit --git-dir $remote rev-parse 'refs/tags/v1.2.3^{commit}') -cne $release) {
+            throw 'The first push must publish existing commits while preserving the previous release tag.'
+        }
+
         [IO.File]::WriteAllText($pom, $expected.Replace('  <version>1.2.3</version>', '  <version>1.2.4</version>'), $utf8)
         Invoke-TestGit commit -qm 'Stable version from a reviewed change' -- pom.xml
-        Invoke-TestGit push -q $remote main
         $stable = Invoke-TestGit rev-parse HEAD
         & ./scripts/veroeffentliche-version.ps1 -Publish
         if ((Invoke-TestGit rev-parse HEAD) -cne $stable -or
+            (Invoke-TestGit --git-dir $remote rev-parse main) -cne $stable -or
             (Invoke-TestGit --git-dir $remote rev-parse 'refs/tags/v1.2.4^{commit}') -cne $stable) {
-            throw 'A stable version on the remote branch must publish a tag with no extra commit.'
+            throw 'A local stable version must publish its existing commit and tag with no extra commit.'
         }
-        Write-Output 'Preview, snapshot conversion, failed push, atomic retry and stable tag-only release verified.'
+        Write-Output 'Preview, initial branch push, atomic retry, tag preservation and stable release verified.'
     } finally { Pop-Location }
 } finally {
     if ((Get-Item -LiteralPath $fixture).Name -like 'release-script-test-*' -and

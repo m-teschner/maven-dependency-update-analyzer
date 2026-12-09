@@ -82,6 +82,10 @@ Das Skript erstellt unter `target/windows` das portable App-Image, das ZIP und d
 
 Zum Start das lokal gebaute Windows-x64-ZIP vollständig entpacken und `MavenDependencyUpdateAnalyzer.exe` im entpackten Ordner öffnen. Die Java-Laufzeit und die Anwendungsbibliotheken liegen im selben Paket. Beim Verschieben den ganzen Ordner mitnehmen.
 
+## GitHub-Release veröffentlichen
+
+`pwsh -File scripts/veroeffentliche-version.ps1` zeigt eine Vorschau. Mit `-Publish` pusht das Skript zuerst die vorhandenen Commits des lokalen Standardbranches zu GitHub. Bei einer Snapshot-Version erstellt es danach den Release-Commit und pusht ihn gemeinsam mit dem Release-Tag. Für ein weiteres Release eine neue POM-Version verwenden. [Release-Workflow](.github/workflows/release.yml)
+
 ## Diagnose und Grenzen
 
 - Die angezeigten Referenzen umfassen die Vorkommen in der ausgewerteten Maven-Baumausgabe. Maven-Warnungen zu einer auswertbaren Ausgabe führen zu einem Teilstand.
