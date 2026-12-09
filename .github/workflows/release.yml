@@ -45,6 +45,7 @@ jobs:
           java-version-file: .java-version
           java-package: jdk+jmods
           architecture: x64
+          set-default: true
           cache: maven
       - uses: actions/setup-go@v7
         with:
@@ -52,7 +53,9 @@ jobs:
           cache: false
       - name: Tests und Paketbau
         shell: pwsh
-        run: ./packaging/build-release.ps1
+        run: |
+          ./scripts/tests/release-jdk.test.ps1
+          ./packaging/build-release.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.platform }}

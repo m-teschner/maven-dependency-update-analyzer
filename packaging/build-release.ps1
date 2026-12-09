@@ -26,13 +26,9 @@ if ($releaseVersion -cnotmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$'
 }
 
 $javaVersion = (Get-Content -LiteralPath (Join-Path $root '.java-version') -Raw).Trim()
-if (-not $env:JAVA_HOME) { throw "Set JAVA_HOME to the Temurin $javaVersion x64 JDK." }
-$jdkRelease = Get-Content -LiteralPath (Join-Path $env:JAVA_HOME 'release') -Raw
-if ($jdkRelease -notmatch ('(?m)^JAVA_VERSION="' + [regex]::Escape($javaVersion) + '"\r?$') -or
-    $jdkRelease -notmatch '(?m)^OS_ARCH="(?:amd64|x86_64)"\r?$' -or
-    $jdkRelease -notmatch '(?m)^IMPLEMENTOR="Eclipse Adoptium"\r?$') {
-    throw "Set JAVA_HOME to the Temurin $javaVersion x64 JDK."
-}
+. (Join-Path $PSScriptRoot 'release-jdk.ps1')
+$jlinkName = if ($IsWindows) { 'jlink.exe' } else { 'jlink' }
+$jlink = Get-ReleaseJlink -JavaHome $env:JAVA_HOME -ExpectedVersion $javaVersion -JlinkName $jlinkName
 
 $mavenVersion = [string] $pom.project.properties.'maven.version'
 $archiveName = "apache-maven-$mavenVersion-bin.zip"
@@ -44,7 +40,6 @@ if ($expected.Count -ne 2 -or $expected[0] -cnotmatch '^[a-f0-9]{128}$' -or $exp
 
 $goCommand = (Get-Command $Go -CommandType Application).Source
 $scratch = [IO.Directory]::CreateTempSubdirectory('mdua-build-').FullName
-$jlinkName = if ($IsWindows) { 'jlink.exe' } else { 'jlink' }
 $mvnName = if ($IsWindows) { 'mvn.cmd' } else { 'mvn' }
 $bootstrapName = if ($IsWindows) { 'mdua.exe' } else { 'mdua' }
 $target = Join-Path $root 'target'
@@ -72,7 +67,7 @@ try {
     Invoke-Checked $mvn ($mvnArguments + @('clean', 'verify'))
 
     $runtime = Join-Path $image 'runtime'
-    Invoke-Checked (Join-Path $env:JAVA_HOME "bin/$jlinkName") @(
+    Invoke-Checked $jlink @(
         '--add-modules', 'java.se,jdk.crypto.ec,jdk.unsupported,jdk.zipfs,jdk.localedata',
         '--strip-debug', '--no-man-pages', '--no-header-files', '--output', $runtime
     )
