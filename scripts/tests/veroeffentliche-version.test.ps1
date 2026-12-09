@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch] $WithBom)
 
 $ErrorActionPreference = 'Stop'
 $gitExecutable = (Get-Command git -CommandType Application | Select-Object -First 1).Source
@@ -34,14 +34,14 @@ try {
     try {
         Invoke-TestGit config user.email 'release-test@example.invalid'
         Invoke-TestGit config user.name 'Release smoke test'
-        Invoke-TestGit config core.autocrlf false
+        Invoke-TestGit config core.autocrlf true
         Invoke-TestGit remote add origin $expectedRemote
         $null = New-Item -ItemType Directory -Path 'scripts'
         Copy-Item -LiteralPath (Join-Path $scriptDirectory 'veroeffentliche-version.ps1'), (Join-Path $scriptDirectory 'release-common.ps1') -Destination 'scripts'
         $pom = Join-Path $work 'pom.xml'
         $snapshot = "<?xml version=`"1.0`" encoding=`"UTF-8`"?>`r`n<project xmlns=`"http://maven.apache.org/POM/4.0.0`">`r`n  <groupId>de.mdua</groupId>`r`n  <artifactId>maven-dependency-update-analyzer</artifactId>`r`n  <version>1.2.3-SNAPSHOT</version>`r`n  <dependencies><dependency><version>1.2.3-SNAPSHOT</version></dependency></dependencies>`r`n</project>`r`n"
-        $utf8WithBom = New-Object Text.UTF8Encoding($true)
-        [IO.File]::WriteAllText($pom, $snapshot, $utf8WithBom)
+        $utf8 = New-Object Text.UTF8Encoding($WithBom.IsPresent)
+        [IO.File]::WriteAllText($pom, $snapshot, $utf8)
         Invoke-TestGit add -- pom.xml scripts
         Invoke-TestGit commit -qm 'Snapshot fixture'
         Invoke-TestGit push -q $remote main
@@ -71,7 +71,7 @@ try {
         }
         $release = Invoke-TestGit rev-parse HEAD
         $expected = $snapshot.Replace('  <version>1.2.3-SNAPSHOT</version>', '  <version>1.2.3</version>')
-        $expectedBytes = $utf8WithBom.GetPreamble() + $utf8WithBom.GetBytes($expected)
+        $expectedBytes = $utf8.GetPreamble() + $utf8.GetBytes($expected)
         if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($pom)) -cne [Convert]::ToBase64String($expectedBytes)) {
             throw 'Only the project version may change, preserving encoding and line endings.'
         }
@@ -88,7 +88,7 @@ try {
         & ./scripts/veroeffentliche-version.ps1 -Publish
         if ((Invoke-TestGit rev-parse HEAD) -cne $release) { throw 'Repeating a published release must preserve HEAD.' }
 
-        [IO.File]::WriteAllText($pom, $expected.Replace('  <version>1.2.3</version>', '  <version>1.2.4</version>'), $utf8WithBom)
+        [IO.File]::WriteAllText($pom, $expected.Replace('  <version>1.2.3</version>', '  <version>1.2.4</version>'), $utf8)
         Invoke-TestGit commit -qm 'Stable version from a reviewed change' -- pom.xml
         Invoke-TestGit push -q $remote main
         $stable = Invoke-TestGit rev-parse HEAD

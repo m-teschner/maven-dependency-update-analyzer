@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 
 function ConvertTo-ReleasePom([string] $Content, [string] $Version) {
     if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName 'System.Xml.Linq' }
-    $start = if ($Content.StartsWith([string][char]0xFEFF)) { 1 } else { 0 }
+    $start = if ($Content.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)) { 1 } else { 0 }
     $source = $Content.Substring($start)
     $xml = [Xml.Linq.XDocument]::Parse($source, [Xml.Linq.LoadOptions]::SetLineInfo)
     $element = $xml.Root.Element([Xml.Linq.XName]::Get('version', $xml.Root.Name.NamespaceName))
