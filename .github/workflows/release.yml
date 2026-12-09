@@ -1,0 +1,115 @@
+name: Windows- und Linux-Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mdua-stable-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'm-teschner/maven-dependency-update-analyzer'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            platform: windows-x64
+          - runner: ubuntu-24.04
+            platform: linux-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag und Quellstand prüfen
+        shell: pwsh
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: ./scripts/pruefe-release.ps1 -Tag $env:GITHUB_REF_NAME -DefaultBranch $env:DEFAULT_BRANCH
+      - name: Release-Skript gegen lokales Git-Repository prüfen
+        shell: pwsh
+        run: ./scripts/tests/veroeffentliche-version.test.ps1
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version-file: .java-version
+          java-package: jdk+jmods
+          architecture: x64
+          cache: maven
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packaging/bootstrap/go.mod
+          cache: false
+      - name: Tests und Paketbau
+        shell: pwsh
+        run: ./packaging/build-release.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.platform }}
+          path: target/release/
+          if-no-files-found: error
+
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            platform: windows-x64
+          - runner: ubuntu-24.04
+            platform: linux-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: artifacts
+      - name: GTK und virtuellen Bildschirm bereitstellen
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-0t64 xauth xvfb
+      - name: Gemeinsames Anwendungs-JAR mit nativer Laufzeit prüfen
+        shell: pwsh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          ./scripts/verify-release-packages.ps1 `
+            -Version ($env:GITHUB_REF_NAME.Substring(1)) `
+            -PlatformAssets "artifacts/release-$env:PLATFORM" `
+            -LinuxAssets 'artifacts/release-linux-x64'
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: artifacts
+      - name: Geprüfte Assets als stabiles Release veröffentlichen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/publiziere-release.ps1 -Tag $env:GITHUB_REF_NAME `
+            -WindowsAssets 'artifacts/release-windows-x64' -LinuxAssets 'artifacts/release-linux-x64'

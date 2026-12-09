@@ -1,0 +1,10 @@
+/target/
+
+/.idea/vcs.xml
+/.idea/.gitignore
+/.idea/compiler.xml
+/.idea/encodings.xml
+/.idea/google-java-format.xml
+/.idea/jarRepositories.xml
+/.idea/misc.xml
+/docs

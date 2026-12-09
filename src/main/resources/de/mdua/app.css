@@ -1,0 +1,167 @@
+.root,
+.dialog-pane {
+    -fx-font-family: "Segoe UI";
+    -fx-font-size: 14px;
+    -fx-base: #f1f0eb;
+    -fx-background: #fffefa;
+    -fx-control-inner-background: #fffefa;
+    -fx-text-background-color: #303631;
+    -fx-accent: #385f83;
+    -fx-focus-color: #385f83;
+    -fx-faint-focus-color: #385f8326;
+}
+
+.button {
+    -fx-background-color: #fffefa;
+    -fx-background-radius: 3;
+    -fx-border-color: #9ca297;
+    -fx-border-radius: 3;
+    -fx-padding: 7 12;
+}
+
+.button:hover {
+    -fx-background-color: #e8eff3;
+}
+
+.button:focused {
+    -fx-border-color: #385f83;
+}
+
+.button:default {
+    -fx-background-color: #385f83;
+    -fx-text-fill: #fffefa;
+    -fx-border-color: #385f83;
+}
+
+.button:default:hover {
+    -fx-background-color: #2d4c69;
+}
+
+.button:default:focused {
+    -fx-border-color: #fffefa;
+    -fx-border-insets: 2;
+}
+
+.text-field {
+    -fx-background-color: #fffefa;
+    -fx-background-radius: 2;
+    -fx-border-color: #9ca297;
+    -fx-border-radius: 2;
+    -fx-padding: 7 9;
+}
+
+.text-field:focused {
+    -fx-border-color: #385f83;
+}
+
+.combo-box-base:editable > .text-field {
+    -fx-border-color: transparent;
+}
+
+.list-cell:filled:selected .project-history-path,
+.list-cell:filled:hover .project-history-path {
+    -fx-text-fill: white;
+}
+
+.tab-pane > .tab-header-area > .tab-header-background {
+    -fx-background-color: #fffefa;
+}
+
+.tab-pane .tab {
+    -fx-background-color: #fffefa;
+    -fx-border-color: transparent;
+    -fx-border-width: 0 0 3 0;
+    -fx-padding: 8 12;
+}
+
+.tab-pane .tab:selected {
+    -fx-border-color: transparent transparent #385f83 transparent;
+}
+
+.workspace {
+    -fx-padding: 12;
+    -fx-spacing: 10;
+}
+
+.status {
+    -fx-background-color: #f1f0eb;
+    -fx-border-color: #9ca297 transparent transparent transparent;
+    -fx-padding: 8 12;
+}
+
+.versions-pane {
+    -fx-padding: 10;
+    -fx-spacing: 8;
+}
+
+.section-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+}
+
+.version-edit {
+    -fx-spacing: 12;
+    -fx-padding: 12 4 2 4;
+}
+
+.version-edit .pom-diff {
+    -fx-font-family: "Consolas", monospace;
+}
+
+.dependency-pane {
+    -fx-padding: 10;
+}
+
+.stale {
+    -fx-text-fill: #834209;
+    -fx-font-weight: bold;
+}
+
+.table-row-cell:filled:selected,
+.tree-table-row-cell:filled:selected {
+    -fx-text-background-color: ladder(-fx-background, white 45%, #303631 46%);
+}
+
+.table-view .table-row-cell:filled:cve-direct,
+.tree-table-view .tree-table-row-cell:filled:cve-direct {
+    -fx-background: #ffd1d1;
+    -fx-background-color: -fx-table-cell-border-color, -fx-background;
+}
+
+.table-view .table-cell:filled:cve-direct {
+    -fx-background-color: #ffd1d1;
+    -fx-text-fill: #241315;
+}
+
+.table-view .table-row-cell:selected .table-cell:filled:cve-direct {
+    -fx-background-color: #f5a3a3;
+}
+
+.table-view .table-cell:filled:cve-transitive {
+    -fx-background-color: #ffe0b5;
+    -fx-text-fill: #251707;
+}
+
+.table-view .table-row-cell:selected .table-cell:filled:cve-transitive {
+    -fx-background-color: #f9bf79;
+}
+
+.table-view .table-row-cell:filled:cve-transitive,
+.tree-table-view .tree-table-row-cell:filled:cve-transitive {
+    -fx-background: #ffe0b5;
+    -fx-background-color: -fx-table-cell-border-color, -fx-background;
+}
+
+.table-view .table-row-cell:filled:selected:cve-direct,
+.tree-table-view .tree-table-row-cell:filled:selected:cve-direct {
+    -fx-background: #f5a3a3;
+    -fx-background-color: #9c3434, -fx-background;
+    -fx-selection-bar-text: #241315;
+}
+
+.table-view .table-row-cell:filled:selected:cve-transitive,
+.tree-table-view .tree-table-row-cell:filled:selected:cve-transitive {
+    -fx-background: #f9bf79;
+    -fx-background-color: #a75714, -fx-background;
+    -fx-selection-bar-text: #251707;
+}

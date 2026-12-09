@@ -1,0 +1,11 @@
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+    <localRepository>${fixture.cache}</localRepository>
+    <offline>false</offline>
+    <mirrors>
+        <mirror>
+            <id>fixture</id>
+            <mirrorOf>*</mirrorOf>
+            <url>${fixture.repository}</url>
+        </mirror>
+    </mirrors>
+</settings>

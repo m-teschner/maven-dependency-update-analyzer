@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ProgressIndicator?>
+<?import javafx.scene.control.RadioButton?>
+<?import javafx.scene.control.Tab?>
+<?import javafx.scene.control.TabPane?>
+<?import javafx.scene.control.TableColumn?>
+<?import javafx.scene.control.TableView?>
+<?import javafx.scene.control.TextArea?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.control.ToggleGroup?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox xmlns:fx="http://javafx.com/fxml/1" styleClass="version-edit">
+    <Label fx:id="artifact" styleClass="section-title" wrapText="true"/>
+    <VBox fx:id="entry" spacing="9">
+        <Label fx:id="selectedPom" wrapText="true"/>
+        <Label fx:id="current" wrapText="true"/>
+        <Label fx:id="targetLabel" text="%version.edit.target"/>
+        <TextField fx:id="target"/>
+        <Label fx:id="relation" wrapText="true"/>
+        <Label text="%version.edit.scope" styleClass="section-title"/>
+        <fx:define><ToggleGroup fx:id="scope"/></fx:define>
+        <RadioButton fx:id="selectedScope" text="%version.edit.scope.selected" toggleGroup="$scope" selected="true"/>
+        <Label text="%version.edit.scope.selected.hint" wrapText="true"/>
+        <RadioButton fx:id="reactorScope" text="%version.edit.scope.reactor" toggleGroup="$scope"/>
+    </VBox>
+    <VBox fx:id="preview" spacing="8" visible="false" managed="false" VBox.vgrow="ALWAYS">
+        <Label fx:id="summary" styleClass="section-title" wrapText="true"/>
+        <TabPane fx:id="previewTabs" tabClosingPolicy="UNAVAILABLE" VBox.vgrow="ALWAYS">
+            <Tab text="%version.edit.preview.modules">
+                <TableView fx:id="modules" prefHeight="230">
+                    <columns>
+                        <TableColumn fx:id="modulePom" text="%version.edit.pom" prefWidth="200"/>
+                        <TableColumn fx:id="moduleBefore" text="%version.edit.before" prefWidth="80"/>
+                        <TableColumn fx:id="moduleAfter" text="%version.edit.after" prefWidth="80"/>
+                        <TableColumn fx:id="moduleSource" text="%version.edit.source" prefWidth="210"/>
+                    </columns>
+                </TableView>
+            </Tab>
+            <Tab text="%version.edit.preview.files">
+                <VBox spacing="7">
+                    <ComboBox fx:id="files" maxWidth="Infinity" accessibleText="%version.edit.preview.files"/>
+                    <TextArea fx:id="diff" editable="false" styleClass="pom-diff" VBox.vgrow="ALWAYS"/>
+                </VBox>
+            </Tab>
+            <Tab text="%version.edit.preview.transitive">
+                <TableView fx:id="transitives" prefHeight="230">
+                    <columns>
+                        <TableColumn fx:id="transitivePom" text="%version.edit.pom" prefWidth="170"/>
+                        <TableColumn fx:id="transitiveLibrary" text="%reference.dependency" prefWidth="240"/>
+                        <TableColumn fx:id="transitiveBefore" text="%version.edit.before" prefWidth="80"/>
+                        <TableColumn fx:id="transitiveAfter" text="%version.edit.after" prefWidth="80"/>
+                    </columns>
+                </TableView>
+            </Tab>
+            <Tab text="%vulnerabilities.title">
+                <VBox spacing="7">
+                    <Label fx:id="previewVulnerabilityStatus" wrapText="true"/>
+                    <TableView fx:id="previewVulnerabilities" prefHeight="230" VBox.vgrow="ALWAYS">
+                        <placeholder><Label text="%vulnerabilities.empty"/></placeholder>
+                        <columns>
+                            <TableColumn fx:id="findingIdentifier" text="%vulnerabilities.identifier" prefWidth="155"/>
+                            <TableColumn fx:id="findingLibrary" text="%vulnerabilities.library" prefWidth="165"/>
+                            <TableColumn fx:id="findingVersion" text="%dependency.version" prefWidth="75"/>
+                            <TableColumn fx:id="findingFixed" text="%vulnerabilities.fixed" prefWidth="85"/>
+                            <TableColumn fx:id="findingSummary" text="%version.edit.vulnerabilities.summary" prefWidth="190"/>
+                        </columns>
+                    </TableView>
+                </VBox>
+            </Tab>
+        </TabPane>
+    </VBox>
+    <HBox spacing="8" alignment="CENTER_LEFT">
+        <ProgressIndicator fx:id="progress" visible="false" managed="false" prefWidth="23" prefHeight="23"/>
+        <Label fx:id="notice" wrapText="true" HBox.hgrow="ALWAYS"/>
+    </HBox>
+</VBox>
