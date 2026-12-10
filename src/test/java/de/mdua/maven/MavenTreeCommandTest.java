@@ -78,8 +78,10 @@ class MavenTreeCommandTest {
 
         assertEquals(AnalysisStatus.FAILED, snapshot.status());
         assertTrue(snapshot.references().isEmpty());
-        assertTrue(snapshot.issues().contains(
-                new AnalysisIssue(AnalysisIssue.Code.MAVEN_TREE_OUTSIDE_PROJECT, externalPom)));
+        var outside = snapshot.issues().stream()
+                .filter(issue -> issue.code() == AnalysisIssue.Code.MAVEN_TREE_OUTSIDE_PROJECT).toList();
+        assertEquals(1, outside.size(), () -> snapshot.issues().toString());
+        assertEquals(externalPom.toRealPath(), outside.getFirst().path().toRealPath());
     }
 
     @Test

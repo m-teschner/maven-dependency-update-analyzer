@@ -134,7 +134,7 @@ class LocalRepositoryTest {
         Path global = settings("installation/conf/settings.xml", temporary.resolve("repo"));
         String path = temporary.resolve("installation/bin").toString();
 
-        assertEquals(Optional.of(global), MavenInstallation.findGlobalSettings(Stream.empty(), path));
+        assertEquals(Optional.of(global.toRealPath()), MavenInstallation.findGlobalSettings(Stream.empty(), path));
         assertEquals(Optional.of(global),
                 MavenInstallation.findGlobalSettings(Stream.of(temporary.resolve("installation").toString()), ""));
     }

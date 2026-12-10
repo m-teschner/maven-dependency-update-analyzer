@@ -118,6 +118,10 @@ public final class MavenProjectModels implements ProjectTreeReader {
                     continue;
                 }
                 var path = location.toPath().toAbsolutePath().normalize();
+                if (!path.startsWith(root) && path.startsWith(realRoot)) {
+                    // Maven may return the long spelling of a Windows short path.
+                    path = root.resolve(realRoot.relativize(path));
+                }
                 if (!path.startsWith(root) || (Files.exists(path) && !path.toRealPath().startsWith(realRoot))) {
                     issues.add(new AnalysisIssue(AnalysisIssue.Code.MAVEN_TREE_OUTSIDE_PROJECT, path));
                     modelBuildFailed = true;
