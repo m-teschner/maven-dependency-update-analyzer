@@ -23,7 +23,7 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
 import javafx.stage.Stage;
 
-/** Connects installed launches to the native bootstrapper. */
+/** Connects installed launches to the setup and update launcher. */
 public final class ProgramUpdates {
     private static final Pattern VERSION = Pattern.compile("(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}");
     private static final String RELEASES = "https://github.com/m-teschner/maven-dependency-update-analyzer/releases/tag/v";
@@ -142,8 +142,8 @@ public final class ProgramUpdates {
         return new Task<>() {
             @Override
             protected String call() throws Exception {
-                String executable = java.io.File.separatorChar == '\\' ? "mdua.exe" : "mdua";
-                var args = new ArrayList<>(List.of(root.resolve(executable).toString(), action, "-root", root.toString()));
+                var args = launcherCommand();
+                args.addAll(List.of(action, "-root", root.toString()));
                 if (!candidate.isEmpty()) {
                     args.addAll(List.of("-version", candidate));
                 }
@@ -158,10 +158,26 @@ public final class ProgramUpdates {
                     }
                     return output;
                 } finally {
+                    process.descendants().forEach(ProcessHandle::destroyForcibly);
                     process.destroyForcibly();
                 }
             }
         };
+    }
+
+    private List<String> launcherCommand() {
+        boolean windows = java.io.File.separatorChar == '\\';
+        Path launcher = root.resolve(windows ? "mdua.ps1" : "mdua.sh");
+        if (!Files.isRegularFile(launcher)) {
+            return new ArrayList<>(List.of(root.resolve(windows ? "mdua.exe" : "mdua").toString()));
+        }
+        if (windows) {
+            String powershell = Path.of(System.getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0",
+                    "powershell.exe").toString();
+            return new ArrayList<>(List.of(powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    launcher.toString()));
+        }
+        return new ArrayList<>(List.of("/bin/sh", launcher.toString()));
     }
 
     private void runTask(Task<String> task, Consumer<String> onSuccess, Consumer<Throwable> onFailure) {

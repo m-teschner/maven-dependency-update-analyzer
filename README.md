@@ -4,11 +4,11 @@ Die JavaFX-Anwendung untersucht die `pom.xml` direkt im eingetragenen Projektord
 
 ## Installieren und aktualisieren
 
-Das Setup für Windows x64 oder Linux x64 aus dem neuesten stabilen GitHub-Release herunterladen und entpacken. Unter Windows `Installieren.cmd` öffnen. Unter Linux im entpackten Ordner `chmod +x mdua` und `./mdua install` ausführen. Unter Linux benötigt JavaFX eine grafische Sitzung und GTK ab Version 3.20. [Stabile Releases](https://github.com/m-teschner/maven-dependency-update-analyzer/releases/latest)
+Das Setup für Windows x64 oder Linux x64 aus dem neuesten stabilen GitHub-Release herunterladen und entpacken. Unter Windows `Installieren.cmd` öffnen. Unter Linux im entpackten Ordner `sh ./mdua.sh install` ausführen. Unter Linux benötigt JavaFX eine grafische Sitzung und GTK ab Version 3.20. [Stabile Releases](https://github.com/m-teschner/maven-dependency-update-analyzer/releases/latest)
 
-GitHub veröffentlicht das gemeinsame Anwendungsarchiv `mdua-<Version>-app.zip` und die Setup-Archive `mdua-setup-windows-x64.zip` und `mdua-setup-linux-x64.zip`. Das Setup lädt die Anwendung von GitHub, Java von Eclipse Adoptium und Maven sowie die Laufzeitbibliotheken von Maven Central. Die Downloads sind öffentlich und werden anhand von Größe und SHA-256 geprüft. [Release-Workflow](.github/workflows/release.yml)
+GitHub veröffentlicht das gemeinsame Anwendungsarchiv `mdua-<Version>-app.zip` und die Setup-Archive `mdua-setup-windows-x64.zip` und `mdua-setup-linux-x64.zip`. Die Setup-Archive enthalten lesbare Starter und die gemeinsame Installationslogik in `bootstrap.py`. Windows bezieht Python automatisch. Linux verwendet Python 3.10 oder neuer aus dem System und lädt bei Bedarf eine geprüfte Laufzeit mit `curl` oder `wget`. Das Setup lädt die Anwendung von GitHub, Java von Eclipse Adoptium und Maven sowie die Laufzeitbibliotheken von Maven Central. Die Downloads sind öffentlich und werden per SHA-256 geprüft. [Release-Workflow](.github/workflows/release.yml)
 
-In der installierten Anwendung steht unter **Hilfe → Nach Programmupdates suchen** die Updatefunktion bereit. Bei einer Installation aus einem älteren Release mit `mdua-deps`-Archiven muss für den Wechsel einmal das aktuelle Setup ausgeführt werden.
+In der installierten Anwendung steht unter **Hilfe → Nach Programmupdates suchen** die Updatefunktion bereit. Für den Umstieg eines bestehenden Starts über `mdua.exe` oder `mdua` auf die Skripte einmal das aktuelle Setup bei geschlossenem Analyzer ausführen. Das Setup verwendet den vorhandenen Installationsordner.
 
 ## Bauen und starten unter Linux
 
