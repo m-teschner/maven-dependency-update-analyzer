@@ -46,7 +46,6 @@ jobs:
         with:
           distribution: temurin
           java-version-file: .java-version
-          java-package: jdk+jmods
           architecture: x64
           set-default: true
           cache: maven
@@ -90,7 +89,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-3-0t64 libxtst6 xauth xvfb
-      - name: Gemeinsames Anwendungs-JAR mit nativer Laufzeit prüfen
+      - name: Anwendungsarchiv mit automatisch heruntergeladener Laufzeit prüfen
         shell: pwsh
         env:
           PLATFORM: ${{ matrix.platform }}

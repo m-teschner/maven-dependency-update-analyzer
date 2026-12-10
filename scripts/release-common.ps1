@@ -16,7 +16,7 @@ function Get-MduaVersion([string] $Root) {
 }
 
 function Get-MduaReleaseFiles([string] $Directory, [string] $Platform, [string] $Version) {
-    $expected = @("mdua-$Version-app.zip", "mdua-deps-$Platform.zip", "mdua-setup-$Platform.zip")
+    $expected = @("mdua-$Version-app.zip", "mdua-setup-$Platform.zip")
     $checksums = @{}
     foreach ($line in (Get-Content -LiteralPath (Join-Path $Directory 'SHA256SUMS'))) {
         if ($line -cnotmatch '^([0-9a-f]{64})  (mdua-[a-z0-9.-]+\.zip)$' -or
