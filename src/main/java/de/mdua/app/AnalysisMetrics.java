@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.LongAdder;
 public final class AnalysisMetrics {
     public enum Phase {
         DISCOVERY, MODELS, RESOLUTION, REFERENCES, CORRELATION,
-        DESCRIPTOR_RESOLUTION, DESCRIPTOR_MODEL, VERSION_LOOKUP
+        DESCRIPTOR_RESOLUTION, DESCRIPTOR_MODEL, VERSION_LOOKUP, MAVEN_TREE, GRAPH_BUILD
     }
 
     private final Map<Phase, Duration> durations = new EnumMap<>(Phase.class);

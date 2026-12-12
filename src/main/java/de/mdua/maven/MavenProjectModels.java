@@ -98,7 +98,7 @@ public final class MavenProjectModels implements ProjectTreeReader {
             List<ProjectBuildingResult> models;
             boolean modelBuildFailed = false;
             try {
-                models = context.buildProjects(List.of(pom), true);
+                models = run.metrics().measure(Phase.MODELS, () -> context.buildProjects(List.of(pom), true));
             } catch (ProjectBuildingException exception) {
                 models = Optional.ofNullable(exception.getResults()).orElseGet(List::of);
                 modelBuildFailed = true;
@@ -156,7 +156,7 @@ public final class MavenProjectModels implements ProjectTreeReader {
                         projects, context.session().isOffline());
             }
             run.report(Stage.MAVEN_TREE, 0);
-            var tree = run.metrics().measure(Phase.REFERENCES, () -> readTree(resolved, pom, invocation,
+            var tree = run.metrics().measure(Phase.MAVEN_TREE, () -> readTree(resolved, pom, invocation,
                     run, mavenInstallation, context.localRepository()));
             tree.issue().ifPresent(issues::add);
             return new Result(tree.modules(), issues.stream().distinct().toList(), Optional.of(context.localRepository()), projects,

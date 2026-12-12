@@ -96,6 +96,7 @@ Der lokale Standardbranch muss den GitHub-Stand enthalten und kann eigene Commit
 - Maven 3.9 bildet den Modellkontext. Optionen der `.mvn/maven.config` außerhalb des unterstützten Umfangs und Maven-4-Modelle werden gemeldet.
 - Für technische Fehler beim Start aus dem Quellcode schreibt die Anwendung knappe Meldungen nach Standardfehler. Repository- und Transferlogs bleiben standardmäßig deaktiviert.
 - Der Offline-Integrationstest für den echten Maven-Aufruf kann mit `mvn -B -ntp '-Dtest=MavenTreeCommandTest' '-Dmdua.tree.test.repository=C:/Pfad/zum/Test-Repository' test` aktiviert werden. Das beschreibbare, isolierte Test-Repository muss das Dependency Plugin 3.11.0 samt Abhängigkeiten enthalten. Der Test legt dort seine Fixture-POMs ab.
+- Der Produktions-Benchmark läuft mit `mvn -B -ntp -o '-Dtest=ProductionAnalysisPerformanceTest' '-Dmdua.analysis.benchmark.repository=C:/Pfad/zum/Quell-Repository' test`. Das Quell-Repository muss das Dependency Plugin 3.11.0 samt Abhängigkeiten enthalten. Der Test baut einen Reactor mit sechs Modulen, einer BOM und 30 Bibliotheken und befüllt pro Messpaar einen leeren Cache aus lokalen Datei-Repositories. Er gibt Zeiten für den Maven-Modellaufbau, den separaten `dependency:tree`-Aufruf einschließlich Auswertung seiner Ausgabe, den Graphaufbau und den gesamten Analyselauf aus.
 
 ## Lizenz
 

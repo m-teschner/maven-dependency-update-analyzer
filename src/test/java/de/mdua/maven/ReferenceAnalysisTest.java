@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.mdua.app.AnalysisOptions;
-import de.mdua.app.AnalysisMetrics;
+import de.mdua.app.AnalysisMetrics.Phase;
 import de.mdua.app.AnalysisProgress;
 import de.mdua.app.AnalysisRun;
 import de.mdua.discovery.PomDiscovery;
@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -63,8 +64,8 @@ class ReferenceAnalysisTest {
         assertEquals(AnalysisStatus.COMPLETE, snapshot.status());
         assertEquals(1, snapshot.references().orElseThrow().index().exact(key("a", "jar", null), "1").size());
         assertEquals(2, measurement.descriptors());
-        var expected = java.util.EnumSet.allOf(AnalysisMetrics.Phase.class);
-        expected.remove(AnalysisMetrics.Phase.VERSION_LOOKUP);
+        var expected = EnumSet.of(Phase.DISCOVERY, Phase.MODELS, Phase.RESOLUTION, Phase.REFERENCES,
+                Phase.CORRELATION, Phase.DESCRIPTOR_RESOLUTION, Phase.DESCRIPTOR_MODEL);
         assertEquals(expected, measurement.durations().keySet());
         assertTrue(measurement.durations().values().stream().noneMatch(java.time.Duration::isNegative));
     }
@@ -97,7 +98,7 @@ class ReferenceAnalysisTest {
         assertEquals(baseline.references().orElseThrow().outgoing(), warm.references().orElseThrow().outgoing());
         assertEquals(baseline.resolution(), warm.resolution());
         assertEquals(4, second.metrics().snapshot().reusedDescriptorModels());
-        assertFalse(second.metrics().snapshot().durations().containsKey(AnalysisMetrics.Phase.DESCRIPTOR_MODEL));
+        assertFalse(second.metrics().snapshot().durations().containsKey(Phase.DESCRIPTOR_MODEL));
 
         Path cache = temporary.resolve("cache/fixture");
         Path parent = cache.resolve("parent/1/parent-1.pom");
@@ -106,7 +107,7 @@ class ReferenceAnalysisTest {
         var afterParent = analysis.analyzeWithResolution(workspace, changedParent);
         assertEquals(Set.of("2"), descriptorVersions(afterParent, "leaf"));
         assertEquals(Set.of("1"), descriptorVersions(afterParent, "managed"));
-        assertTrue(changedParent.metrics().snapshot().durations().containsKey(AnalysisMetrics.Phase.DESCRIPTOR_MODEL));
+        assertTrue(changedParent.metrics().snapshot().durations().containsKey(Phase.DESCRIPTOR_MODEL));
 
         Path bom = cache.resolve("inner/1/inner-1.pom");
         Files.writeString(bom, Files.readString(bom).replace(
@@ -159,7 +160,7 @@ class ReferenceAnalysisTest {
         var repeat = new AnalysisRun(AnalysisOptions.DEFAULT, () -> false, ignored -> {});
         var after = analysis.analyzeWithResolution(workspace, repeat);
         assertEquals(0, repeat.metrics().snapshot().reusedDescriptorModels());
-        assertTrue(repeat.metrics().snapshot().durations().containsKey(AnalysisMetrics.Phase.DESCRIPTOR_MODEL));
+        assertTrue(repeat.metrics().snapshot().durations().containsKey(Phase.DESCRIPTOR_MODEL));
         assertEquals(Set.of("1"), descriptorVersions(after, "leaf"));
     }
 

@@ -1,5 +1,6 @@
 package de.mdua.app;
 
+import de.mdua.app.AnalysisMetrics.Phase;
 import de.mdua.domain.AnalysisIssue;
 import de.mdua.domain.AnalysisStatus;
 import de.mdua.domain.DependencyDeclaration;
@@ -34,8 +35,8 @@ public final class ProjectAnalysisService {
 
         var result = read(root, pom, run);
         var modules = result.trees();
-        var tree = DependencyTreeGraph.build(modules, !result.issues().isEmpty() || modules.isEmpty(),
-                stop.getAsBoolean());
+        var tree = run.metrics().measure(Phase.GRAPH_BUILD, () -> DependencyTreeGraph.build(
+                modules, !result.issues().isEmpty() || modules.isEmpty(), stop.getAsBoolean()));
         var status = stop.getAsBoolean() ? AnalysisStatus.CANCELLED
                 : modules.isEmpty() ? AnalysisStatus.FAILED : tree.graph().status();
         Map<Path, List<DependencyDeclaration>> direct = modules.stream().collect(Collectors.toMap(
