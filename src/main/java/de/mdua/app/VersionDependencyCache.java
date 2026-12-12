@@ -15,6 +15,8 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
@@ -22,18 +24,22 @@ import java.util.stream.Collectors;
 /** Shares candidate resolutions within the current analysis, including requests already in progress. */
 public final class VersionDependencyCache {
     public static final int MAX_CONCURRENT_RESOLUTIONS = 2;
+    private static final long BACKGROUND_START_INTERVAL_MS = 750;
     private static final int CAPACITY = 24;
     private static final int MAX_CACHED_OCCURRENCES = 50_000;
     private final VersionDependencyLookup lookup;
     private final Executor executor;
+    private final ScheduledExecutorService scheduler;
     private final Map<Request, Entry> requests = new LinkedHashMap<>();
     private final Map<Request, Result> completed = new LinkedHashMap<>(CAPACITY, 0.75f, true);
     private int activeTasks;
+    private boolean backgroundStartDelayed;
     private int cachedOccurrences;
 
-    public VersionDependencyCache(VersionDependencyLookup lookup, Executor executor) {
+    public VersionDependencyCache(VersionDependencyLookup lookup, Executor executor, ScheduledExecutorService scheduler) {
         this.lookup = lookup;
         this.executor = executor;
+        this.scheduler = scheduler;
     }
 
     public synchronized Subscription request(Request request, boolean selected) {
@@ -71,8 +77,11 @@ public final class VersionDependencyCache {
         while (activeTasks < MAX_CONCURRENT_RESOLUTIONS) {
             var next = requests.entrySet().stream()
                     .filter(item -> item.getValue().task == null && item.getValue().selectedSubscribers > 0)
-                    .findFirst().or(() -> requests.entrySet().stream()
-                            .filter(item -> item.getValue().task == null).findFirst());
+                    .findFirst();
+            boolean background = next.isEmpty();
+            if (background && !backgroundStartDelayed) {
+                next = requests.entrySet().stream().filter(item -> item.getValue().task == null).findFirst();
+            }
             if (next.isEmpty()) {
                 return;
             }
@@ -84,19 +93,44 @@ public final class VersionDependencyCache {
                 return null;
             });
             activeTasks++;
+            if (background) {
+                backgroundStartDelayed = true;
+            }
             try {
-                executor.execute(() -> {
-                    try {
-                        entry.task.run();
-                    } finally {
-                        taskExited();
-                    }
-                });
+                executor.execute(() -> runTask(request, entry, background));
             } catch (RejectedExecutionException exception) {
                 activeTasks--;
+                if (background) {
+                    backgroundStartDelayed = false;
+                }
                 finish(request, entry, null, exception);
             }
         }
+    }
+
+    private void runTask(Request request, Entry entry, boolean background) {
+        try {
+            if (background) {
+                if (entry.task.isCancelled()) {
+                    backgroundDelayElapsed();
+                } else {
+                    // Measure the interval from when a worker starts, not from submission.
+                    scheduler.schedule(this::backgroundDelayElapsed, BACKGROUND_START_INTERVAL_MS,
+                            TimeUnit.MILLISECONDS);
+                }
+            }
+            entry.task.run();
+        } catch (RejectedExecutionException exception) {
+            finish(request, entry, null, exception);
+            backgroundDelayElapsed();
+        } finally {
+            taskExited();
+        }
+    }
+
+    private synchronized void backgroundDelayElapsed() {
+        backgroundStartDelayed = false;
+        dispatch();
     }
 
     private synchronized void taskExited() {

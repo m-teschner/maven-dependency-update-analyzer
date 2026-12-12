@@ -2,6 +2,7 @@ package de.mdua.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -34,6 +35,7 @@ import de.mdua.versions.CentralVersionLookup;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -48,6 +50,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -83,6 +86,7 @@ import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -91,6 +95,12 @@ import org.junit.jupiter.api.io.TempDir;
 @EnabledIfSystemProperty(named = "mdua.ui-tests", matches = "true")
 class MainControllerFxTest {
     @TempDir Path directory;
+    private final ScheduledExecutorService dependencyScheduler = Executors.newSingleThreadScheduledExecutor();
+
+    @AfterEach
+    void stopDependencyScheduler() {
+        dependencyScheduler.shutdownNow();
+    }
 
     @BeforeAll
     static void startToolkit() {
@@ -106,13 +116,23 @@ class MainControllerFxTest {
     void resolvesTwoVisibleAlternativesAndRefillsTheFirstFinishedSlot() throws Exception {
         var tasks = new LinkedBlockingQueue<Runnable>();
         var resolved = new ArrayList<String>();
+        var allowNewestToFinish = new CountDownLatch(1);
         var pom = directory.resolve("pom.xml");
         var cache = new VersionDependencyCache((request, cancelled) -> {
-            resolved.add(request.artifact().version());
+            String version = request.artifact().version();
+            if (version.equals("4")) {
+                try {
+                    allowNewestToFinish.await();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.InterruptedIOException();
+                }
+            }
+            resolved.add(version);
             var root = new DependencyTreeGraph.Entry(-1, request.artifact(), "compile",
                     Optional.empty(), false, Optional.empty());
             return VersionDependencyLookup.Result.from(new DependencyTreeGraph.Module(pom, List.of(root)), false);
-        }, tasks::add);
+        }, tasks::add, dependencyScheduler);
         var controller = fx(() -> {
             var messages = ResourceBundle.getBundle("de.mdua.messages", Locale.GERMAN);
             var pane = new VersionPaneController(messages, cache);
@@ -127,20 +147,24 @@ class MainControllerFxTest {
                     AnalysisOptions.DEFAULT);
             return pane;
         });
+        Thread newest = Thread.ofPlatform().daemon().start(tasks.remove());
         try {
-            assertEquals(2, tasks.size());
-            var newest = tasks.remove();
-            tasks.remove().run();
+            var second = tasks.poll(5, TimeUnit.SECONDS);
+            assertNotNull(second);
+            second.run();
             fx(() -> null);
-            assertEquals(1, tasks.size());
             assertEquals(List.of("3"), resolved);
 
-            tasks.remove().run();
-            newest.run();
+            var third = tasks.poll(5, TimeUnit.SECONDS);
+            assertNotNull(third);
+            third.run();
+            allowNewestToFinish.countDown();
+            assertTrue(newest.join(Duration.ofSeconds(5)));
             fx(() -> null);
             assertEquals(List.of("3", "2", "4"), resolved);
             assertTrue(tasks.isEmpty());
         } finally {
+            allowNewestToFinish.countDown();
             fx(() -> {
                 controller.clear();
                 return null;
@@ -282,7 +306,7 @@ class MainControllerFxTest {
                     };
                     return VersionDependencyLookup.Result.from(new DependencyTreeGraph.Module(pom, entries), false);
                 };
-                var candidates = new VersionDependencyCache(candidateTrees, executor);
+                var candidates = new VersionDependencyCache(candidateTrees, executor, dependencyScheduler);
                 loader.setController(controller);
                 loader.setControllerFactory(type -> {
                     if (type == ReferencePaneController.class) {

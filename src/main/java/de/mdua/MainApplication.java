@@ -48,7 +48,7 @@ public final class MainApplication extends Application {
             1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
             Thread.ofPlatform().daemon().name("maven-central-versions").factory(),
             new ThreadPoolExecutor.DiscardOldestPolicy());
-    private final ExecutorService dependencyExecutor = Executors.newFixedThreadPool(
+    private final ScheduledExecutorService dependencyExecutor = Executors.newScheduledThreadPool(
             VersionDependencyCache.MAX_CONCURRENT_RESOLUTIONS,
             Thread.ofPlatform().daemon().name("version-dependency-tree-", 1).factory());
     private final HttpClient centralHttp = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -78,7 +78,7 @@ public final class MainApplication extends Application {
         var models = MavenProjectModels.forCurrentUser();
         var analysis = new ProjectAnalysisService(models);
         var planner = new MavenVersionPlanner(models);
-        var candidates = new VersionDependencyCache(planner, dependencyExecutor);
+        var candidates = new VersionDependencyCache(planner, dependencyExecutor, dependencyExecutor);
         var clock = Clock.systemDefaultZone();
         var versions = new CentralVersionCache(new MavenCentralVersions(centralHttp),
                 Path.of(System.getProperty("user.home"), ".mdua", "central-versions"), clock);
