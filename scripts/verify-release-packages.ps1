@@ -24,11 +24,22 @@ try {
         throw "Unexpected setup files for $platform."
     }
     $smokeArguments = @('smoke', '-root', (Join-Path $directory 'test-installation'), '-version', $Version, '-app', $app)
+    $xvfbLog = Join-Path $directory 'xvfb.log'
+    $PSNativeCommandUseErrorActionPreference = $false
     if ($IsWindows) {
         $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
-        Invoke-ReleaseCommand $powershell (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher) + $smokeArguments)
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher) + $smokeArguments
+        & $powershell @arguments 2>&1 | Out-Host
     } else {
-        Invoke-ReleaseCommand 'xvfb-run' (@('-a', 'sh', $launcher) + $smokeArguments)
+        $arguments = @('-a', '-e', $xvfbLog, 'sh', $launcher) + $smokeArguments
+        & xvfb-run @arguments 2>&1 | Out-Host
+    }
+    if ($LASTEXITCODE -ne 0) {
+        $exitCode = $LASTEXITCODE
+        if (Test-Path -LiteralPath $xvfbLog -PathType Leaf) {
+            Get-Content -LiteralPath $xvfbLog | Out-Host
+        }
+        throw "The setup smoke test for $platform failed with exit code $exitCode. See the process output above."
     }
 } finally {
     if ([IO.Path]::GetDirectoryName($directory) -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())) {
