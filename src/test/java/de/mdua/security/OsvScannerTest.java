@@ -2,13 +2,16 @@ package de.mdua.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.mdua.app.SelectedDependencies.Coordinate;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -78,7 +81,9 @@ class OsvScannerTest {
             return attempts.incrementAndGet() == 1 ? export() : new byte[] {1, 2, 3};
         }, clock);
         assertTrue(scanner.refresh());
-        assertEquals(OsvScanner.State.LOCAL, scanner.scan(List.of(ONE)).get(ONE).state());
+        var current = scanner.scan(List.of(ONE)).get(ONE);
+        assertEquals(OsvScanner.State.LOCAL, current.state());
+        assertSame(current.advisories().getFirst(), scanner.scan(List.of(ONE)).get(ONE).advisories().getFirst());
         clock.now = NOW.plus(Duration.ofDays(1));
         assertFalse(scanner.refresh());
         assertFalse(scanner.refresh());
@@ -87,7 +92,7 @@ class OsvScannerTest {
         var result = scanner.scan(List.of(ONE, fixed));
         assertEquals(OsvScanner.State.CACHED, result.get(ONE).state());
         assertEquals(Optional.of(NOW), result.get(ONE).checkedAt());
-        assertFalse(result.get(ONE).advisories().isEmpty());
+        assertSame(current.advisories().getFirst(), result.get(ONE).advisories().getFirst());
         assertTrue(result.get(fixed).advisories().isEmpty());
     }
 
@@ -99,7 +104,9 @@ class OsvScannerTest {
                         .replace("\"fixed\":\"3\"", "\"fixed\":\"4\""),
                 "{damaged"), clock);
         assertTrue(scanner.refresh());
-        assertTrue(scanner.scan(List.of(ONE)).get(ONE).hasCve());
+        var previous = scanner.scan(List.of(ONE, TWO));
+        assertTrue(previous.get(ONE).hasCve());
+        assertFalse(previous.get(TWO).hasCve());
         clock.now = NOW.plus(Duration.ofDays(1));
         assertTrue(scanner.refresh());
         var findings = scanner.scan(List.of(ONE, TWO));
@@ -109,6 +116,27 @@ class OsvScannerTest {
         assertEquals(OsvScanner.State.PARTIAL, findings.get(TWO).state());
         assertEquals(Optional.of(clock.now), findings.get(TWO).checkedAt());
         assertEquals(List.of("4"), findings.get(TWO).advisories().getFirst().fixedVersions());
+    }
+
+    @Test
+    void discardsCachedFindingsWhenTheLocalExportChanges() throws Exception {
+        var clock = new TestClock();
+        var scanner = scanner(this::export, clock);
+        Path archive = Files.write(directory.resolve("Maven.zip"), export());
+        Files.setLastModifiedTime(archive, FileTime.from(NOW));
+        var previous = scanner.scan(List.of(ONE, TWO));
+        assertTrue(previous.get(ONE).hasCve());
+        assertFalse(previous.get(TWO).hasCve());
+
+        Files.write(archive, export(ADVISORY.formatted(GHSA, CVE).replace("fixture:one", "fixture:two")
+                .replace("\"fixed\":\"3\"", "\"fixed\":\"4\"")));
+        Instant replacementTime = NOW.plusSeconds(60);
+        Files.setLastModifiedTime(archive, FileTime.from(replacementTime));
+
+        var findings = scanner.scan(List.of(ONE, TWO));
+        assertFalse(findings.get(ONE).hasCve());
+        assertTrue(findings.get(TWO).hasCve());
+        assertEquals(Optional.of(replacementTime), findings.get(TWO).checkedAt());
     }
 
     private byte[] export() throws IOException {

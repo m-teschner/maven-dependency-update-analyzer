@@ -45,6 +45,7 @@ public final class OsvScanner implements VulnerabilityLookup {
     private static final int MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024;
     private static final int MAX_EXPORT_ENTRIES = 100_000;
     private static final long MAX_EXPORT_BYTES = 256L * 1024 * 1024;
+    private static final int MAX_CACHED_FINDINGS_WEIGHT = 8_192;
     private final Download download;
     private final Path export;
     private final Clock clock;
@@ -214,7 +215,7 @@ public final class OsvScanner implements VulnerabilityLookup {
     private Map<Coordinate, Check> local(List<Coordinate> coordinates) throws InterruptedException {
         var exportIndex = index();
         var checks = new LinkedHashMap<Coordinate, Check>();
-        if (exportIndex == null || !exportIndex.index().available()) {
+        if (exportIndex == null || !exportIndex.index().available) {
             coordinates.forEach(coordinate -> checks.put(coordinate, Check.unavailable()));
             return checks;
         }
@@ -222,18 +223,9 @@ public final class OsvScanner implements VulnerabilityLookup {
         var timestamp = Optional.of(exportIndex.stamp().modified().toInstant());
         State available = isCurrent(timestamp) ? State.LOCAL : State.CACHED;
         for (var coordinate : coordinates) {
-            checkInterrupted();
-            var hits = new ArrayList<OsvAdvisory>();
-            boolean incomplete = index.incomplete();
-            var orderedVersion = new ComparableVersion(coordinate.version());
-            for (var advisory : index.packages().getOrDefault(coordinate.packageName(), List.of())) {
-                checkInterrupted();
-                var evaluation = advisory.evaluate(orderedVersion, coordinate.version());
-                evaluation.advisory().ifPresent(hits::add);
-                incomplete |= evaluation.incomplete();
-            }
-            checks.put(coordinate, new Check(incomplete ? State.PARTIAL : available, timestamp,
-                    OsvAdvisory.deduplicate(hits)));
+            var findings = index.findings(coordinate);
+            checks.put(coordinate, new Check(findings.incomplete() ? State.PARTIAL : available, timestamp,
+                    findings.advisories()));
         }
         return checks;
     }
@@ -255,7 +247,53 @@ public final class OsvScanner implements VulnerabilityLookup {
 
     private record Stamp(FileTime modified, long size, Object fileKey) {}
 
-    private record Index(Map<String, List<OsvAdvisory.Prepared>> packages, boolean incomplete, boolean available) {}
+    /** Each loaded export owns its cache, so in-flight scans cannot populate a newer index. */
+    private static final class Index {
+        private final Map<String, List<OsvAdvisory.Prepared>> packages;
+        private final boolean incomplete;
+        private final boolean available;
+        private final LinkedHashMap<Coordinate, Findings> cache = new LinkedHashMap<>(16, 0.75f, true);
+        private int cachedWeight;
+
+        private Index(Map<String, List<OsvAdvisory.Prepared>> packages, boolean incomplete, boolean available) {
+            this.packages = packages;
+            this.incomplete = incomplete;
+            this.available = available;
+        }
+
+        private synchronized Findings findings(Coordinate coordinate) throws InterruptedException {
+            checkInterrupted();
+            var cached = cache.get(coordinate);
+            if (cached != null) {
+                return cached;
+            }
+            var hits = new ArrayList<OsvAdvisory>();
+            boolean partial = incomplete;
+            var orderedVersion = new ComparableVersion(coordinate.version());
+            for (var advisory : packages.getOrDefault(coordinate.packageName(), List.of())) {
+                checkInterrupted();
+                var evaluation = advisory.evaluate(orderedVersion, coordinate.version());
+                evaluation.advisory().ifPresent(hits::add);
+                partial |= evaluation.incomplete();
+            }
+            var result = new Findings(partial, List.copyOf(OsvAdvisory.deduplicate(hits)));
+            int weight = result.weight();
+            if (weight <= MAX_CACHED_FINDINGS_WEIGHT) {
+                while (cachedWeight + weight > MAX_CACHED_FINDINGS_WEIGHT) {
+                    cachedWeight -= cache.pollFirstEntry().getValue().weight();
+                }
+                cache.put(coordinate, result);
+                cachedWeight += weight;
+            }
+            return result;
+        }
+    }
+
+    private record Findings(boolean incomplete, List<OsvAdvisory> advisories) {
+        private int weight() {
+            return 1 + advisories.size();
+        }
+    }
 
     private record IndexedExport(Stamp stamp, Index index) {}
 
