@@ -17,5 +17,6 @@ try {
     $head = Invoke-ReleaseCommand 'git' @('rev-parse', 'HEAD')
     $tagCommit = Invoke-ReleaseCommand 'git' @('rev-parse', '--verify', "refs/tags/$Tag^{commit}")
     if ($head -cne $tagCommit) { throw 'The checkout must match the release tag.' }
+    if (Invoke-ReleaseCommand 'git' @('status', '--porcelain=v1', '--untracked-files=all')) { throw 'The release checkout must be clean.' }
     Invoke-ReleaseCommand 'git' @('merge-base', '--is-ancestor', $head, "refs/remotes/origin/$DefaultBranch")
 } finally { Pop-Location }
