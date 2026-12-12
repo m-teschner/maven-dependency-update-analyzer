@@ -18,6 +18,9 @@ import de.mdua.versions.ReleaseType;
 import de.mdua.versions.VersionSelectionPolicy;
 import java.nio.file.Path;
 import java.text.MessageFormat;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -132,11 +135,17 @@ public final class VersionPaneController {
 
     void showResult(Path root, Path module, DependencyDeclaration dependency, CentralVersionLookup.Result result,
             AnalysisOptions options) {
-        show(module, dependency, result.versions(), result.status().name(), new Context(root, options));
+        String status = messages.getString("catalog.central." + result.status().name());
+        if (result.retrievedAt().isPresent()) {
+            var formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+                    .withLocale(messages.getLocale()).withZone(ZoneId.systemDefault());
+            status += " · " + format("catalog.central.retrievedAt", formatter.format(result.retrievedAt().orElseThrow()));
+        }
+        show(module, dependency, result.versions(), status, new Context(root, options));
     }
 
     void showCurrent(Path module, DependencyDeclaration dependency, String status) {
-        show(module, dependency, Set.of(), status, null);
+        show(module, dependency, Set.of(), messages.getString("catalog.central." + status), null);
     }
 
     private void show(Path module, DependencyDeclaration dependency, Set<String> available, String status,
@@ -153,7 +162,7 @@ public final class VersionPaneController {
         selectedArtifact.setText(new MessageFormat(messages.getString("catalog.artifact"), messages.getLocale())
                 .format(new Object[]{dependency.groupId(), dependency.artifactId(), dependency.effectiveVersion()}));
         selection = policy.observed(dependency.effectiveVersion(), available);
-        catalogStatus.setText(messages.getString("catalog.central." + status));
+        catalogStatus.setText(status);
         applyFilters(!changed);
         if (changed) {
             versions.refresh();

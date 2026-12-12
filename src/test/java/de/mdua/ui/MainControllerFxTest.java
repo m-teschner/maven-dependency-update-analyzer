@@ -14,6 +14,7 @@ import de.mdua.app.VersionDependencyLookup;
 import de.mdua.app.VersionDependencyCache;
 import de.mdua.app.VersionEditWorkflow;
 import de.mdua.app.VersionEditWriter;
+import de.mdua.config.CentralVersionCache;
 import de.mdua.domain.ArtifactKey;
 import de.mdua.domain.ArtifactVersion;
 import de.mdua.domain.ModelStatus;
@@ -30,6 +31,9 @@ import de.mdua.security.VulnerabilityHighlights.Mark;
 import de.mdua.versions.CentralVersionLookup;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -164,7 +168,7 @@ class MainControllerFxTest {
         var savedHistory = new ArrayList<List<String>>();
         var executor = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().factory());
         var catalogExecutor = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().factory());
-        CentralVersionLookup central = artifact -> {
+        CentralVersionLookup remote = artifact -> {
             catalogRequests.incrementAndGet();
             return switch (artifact.artifactId()) {
                 case "artifact-1198" -> new CentralVersionLookup.Result(CentralVersionLookup.Status.LOADED,
@@ -176,6 +180,8 @@ class MainControllerFxTest {
                 default -> new CentralVersionLookup.Result(CentralVersionLookup.Status.UNAVAILABLE, Set.of());
             };
         };
+        var central = new CentralVersionCache(remote, directory.resolve("central-versions"),
+                Clock.fixed(Instant.parse("2026-12-11T12:00:00Z"), ZoneOffset.UTC));
         var analysis = new ProjectAnalysisService((path, run) -> {
             assertEquals(pom, path);
             assertEquals(Optional.of(selectedRepository), run.options().localRepository());
@@ -522,12 +528,15 @@ class MainControllerFxTest {
                 ((Button) scene.lookup("#scanButton")).fire();
                 return null;
             });
-            await(() -> catalogStatus.getText().startsWith("Offline"));
+            await(() -> catalogStatus.getText().startsWith("Offline · Gespeicherte Versionen"));
             fx(() -> {
                 assertEquals(beforeOffline, catalogRequests.get());
                 assertEquals("Offline", table.getColumns().getLast().getCellData(0));
-                assertEquals(1, versions.getItems().size());
-                assertEquals("1", versions.getColumns().getFirst().getCellData(0));
+                assertTrue(catalogStatus.getText().contains("Abgerufen am 11.12.2026"));
+                assertEquals(3, versions.getItems().size());
+                assertEquals("0.8", versions.getColumns().getFirst().getCellData(0));
+                assertEquals("1", versions.getColumns().getFirst().getCellData(1));
+                assertEquals("5", versions.getColumns().getFirst().getCellData(2));
                 ((TextField) scene.lookup("#search")).clear();
                 ((Button) scene.lookup("#scanButton")).fire();
                 return null;

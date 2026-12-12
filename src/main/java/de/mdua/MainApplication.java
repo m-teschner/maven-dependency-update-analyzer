@@ -2,6 +2,7 @@ package de.mdua;
 
 import de.mdua.app.ProjectAnalysisService;
 import de.mdua.app.VersionDependencyCache;
+import de.mdua.config.CentralVersionCache;
 import de.mdua.config.ProjectFolderHistory;
 import de.mdua.maven.MavenCentralVersions;
 import de.mdua.maven.MavenProjectModels;
@@ -74,11 +75,13 @@ public final class MainApplication extends Application {
         var analysis = new ProjectAnalysisService(models);
         var planner = new MavenVersionPlanner(models);
         var candidates = new VersionDependencyCache(planner, catalogDependencyExecutor, selectedDependencyExecutor);
+        var clock = Clock.systemDefaultZone();
+        var versions = new CentralVersionCache(new MavenCentralVersions(centralHttp),
+                Path.of(System.getProperty("user.home"), ".mdua", "central-versions"), clock);
         var main = new MainController(analysis, analysisExecutor, messages,
-                versionExecutor, new MavenCentralVersions(centralHttp), savedProjects,
+                versionExecutor, versions, savedProjects,
                 folders -> historyExecutor.execute(() -> projectHistory.save(folders)),
                 Optional.of(planner));
-        var clock = Clock.systemDefaultZone();
         var lookup = new OsvScanner(osvHttp, Path.of(System.getProperty("user.home"), ".mdua", "osv-maven.zip"), clock);
         var vulnerabilities = new VulnerabilityPaneController(messages, vulnerabilityExecutor, lookup,
                 getHostServices()::showDocument);

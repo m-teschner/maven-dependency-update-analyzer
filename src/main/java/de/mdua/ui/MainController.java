@@ -428,10 +428,8 @@ public final class MainController {
         } finally {
             rebuilding = false;
         }
-        if (!result.offline()) {
-            result.dependencies().stream().map(DependencyRow::key).distinct().forEach(key ->
-                    queuedCatalogs.computeIfAbsent(key.catalog(), unused -> new ArrayList<>()).add(key));
-        }
+        result.dependencies().stream().map(DependencyRow::key).distinct().forEach(key ->
+                queuedCatalogs.computeIfAbsent(key.catalog(), unused -> new ArrayList<>()).add(key));
         refreshUpdateLabels();
         applyFilters();
         Optional.ofNullable(savedVersion).or(() -> previousKey).ifPresent(this::restoreSelection);
@@ -458,9 +456,13 @@ public final class MainController {
         var preferred = selected == null ? null : selected.key().catalog();
         var key = queuedCatalogs.containsKey(preferred) ? preferred : queuedCatalogs.keySet().iterator().next();
         var rows = List.copyOf(queuedCatalogs.get(key));
+        boolean offlineMode = currentView.offline();
         Task<CheckedCatalog> task = new Task<>() {
             @Override
             protected CheckedCatalog call() throws InterruptedException {
+                if (offlineMode) {
+                    return new CheckedCatalog(central.loadCached(rows.getFirst().artifact()), Map.of());
+                }
                 var result = central.load(rows.getFirst().artifact());
                 var updates = rows.stream().collect(Collectors.toUnmodifiableMap(Function.identity(),
                         row -> versionPolicy.centralUpdates(row.version(), result)));
@@ -629,7 +631,7 @@ public final class MainController {
     private void refreshUpdateLabel(SelectionKey row) {
         var checked = checkedCatalogs.get(row.catalog());
         String state;
-        if (checked != null) {
+        if (checked != null && !currentView.offline()) {
             var update = checked.updates().get(row);
             state = update == null ? "UNDETERMINED" : update.status(releaseTypes).name();
         } else {
