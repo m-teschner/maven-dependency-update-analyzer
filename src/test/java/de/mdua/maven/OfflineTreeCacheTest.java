@@ -1,18 +1,34 @@
 package de.mdua.maven;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Properties;
+import org.eclipse.aether.DefaultRepositorySystemSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class OfflineTreeCacheTest {
     @TempDir Path temporary;
+
+    @Test
+    void allowsSkippedRepositoryFilterAndRejectsEnabledFilter() {
+        String prefixes = "aether.remoteRepositoryFilter.prefixes";
+        var session = new DefaultRepositorySystemSession().setOffline(true);
+        session.setConfigProperty(prefixes + ".skipped", true);
+        assertDoesNotThrow(() -> OfflineTreeRepositorySpy.requireStandardOffline(session));
+        session.setConfigProperty(prefixes, true);
+        assertDoesNotThrow(() -> OfflineTreeRepositorySpy.requireStandardOffline(session));
+        session.setConfigProperty(prefixes + ".skipped", false);
+        assertThrows(IOException.class, () -> OfflineTreeRepositorySpy.requireStandardOffline(session));
+    }
 
     @Test
     void rejectsChangedInputsCancelledReadsAndCorruptTreeContent() throws Exception {

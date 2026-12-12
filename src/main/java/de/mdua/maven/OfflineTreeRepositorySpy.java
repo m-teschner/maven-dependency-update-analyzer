@@ -138,12 +138,14 @@ public final class OfflineTreeRepositorySpy implements EventSpy {
         }
     }
 
-    private static void requireStandardOffline(RepositorySystemSession session) throws IOException {
+    static void requireStandardOffline(RepositorySystemSession session) throws IOException {
         var config = session.getConfigProperties();
         if (!session.isOffline() || !String.valueOf(config.getOrDefault("aether.offline.protocols", "")).isBlank()
                 || !String.valueOf(config.getOrDefault("aether.offline.hosts", "")).isBlank()
-                || config.entrySet().stream().anyMatch(entry -> entry.getKey().startsWith("aether.remoteRepositoryFilter.")
-                        && Boolean.parseBoolean(String.valueOf(entry.getValue())))) {
+                || config.keySet().stream().anyMatch(key -> key.startsWith("aether.remoteRepositoryFilter.")
+                        && !key.endsWith(".skipped")
+                        && Boolean.parseBoolean(String.valueOf(config.get(key)))
+                        && !Boolean.parseBoolean(String.valueOf(config.get(key + ".skipped"))))) {
             throw new IOException("Unverifiable offline resolver policy");
         }
     }
