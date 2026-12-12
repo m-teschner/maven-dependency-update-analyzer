@@ -25,6 +25,7 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -121,7 +122,7 @@ public final class MavenVersionPlanner implements VersionEditWorkflow, VersionDe
         try {
             scratch = scratch.toRealPath();
             Path work = scratch.resolve(root.getRoot().relativize(root));
-            var workspace = new ModelWorkspace(work, run, invocation, installation, encodings);
+            var workspace = new ModelWorkspace(work, run, invocation, installation, encodings, new HashMap<>());
             copyExternalRelativeParents(root, scratch, original, watched);
             var baseline = copyAndRead(workspace, inputs);
             verify(original, baseline, library, Map.of(), true);
@@ -537,8 +538,9 @@ public final class MavenVersionPlanner implements VersionEditWorkflow, VersionDe
             var variant = new MavenInvocation(invocation.baseDirectory(), invocation.properties(), List.copyOf(active),
                     List.copyOf(inactive), invocation.offline(), false, invocation.issues());
             try {
+                // Profile variants write to the same working copy.
                 var variantWorkspace = new ModelWorkspace(workspace.path(), workspace.run(), variant,
-                        workspace.installation(), workspace.encodings());
+                        workspace.installation(), workspace.encodings(), workspace.writtenPoms());
                 var old = copyAndRead(variantWorkspace, inputs);
                 var next = copyAndRead(variantWorkspace, changes);
                 boolean inactiveEdits = changed.stream().allMatch(path -> inactive.contains(profiles.get(path)));
@@ -651,9 +653,15 @@ public final class MavenVersionPlanner implements VersionEditWorkflow, VersionDe
         Path work = workspace.path();
         for (var entry : contents.entrySet()) {
             checkCancelled(workspace.run().cancelled());
-            Path file = work.resolve(entry.getKey());
+            Path relative = entry.getKey();
+            String content = entry.getValue();
+            if (content.equals(workspace.writtenPoms().get(relative))) {
+                continue;
+            }
+            Path file = work.resolve(relative);
             Files.createDirectories(file.getParent());
-            Files.writeString(file, entry.getValue(), workspace.encodings().get(entry.getKey()));
+            Files.writeString(file, content, workspace.encodings().get(relative));
+            workspace.writtenPoms().put(relative, content);
         }
         return readModels(work, workspace.run(), inWorkspace(work, workspace.invocation()), workspace.installation());
     }
@@ -881,5 +889,6 @@ public final class MavenVersionPlanner implements VersionEditWorkflow, VersionDe
     }
 
     private record ModelWorkspace(Path path, AnalysisRun run, MavenInvocation invocation,
-                                  MavenInstallation installation, Map<Path, Charset> encodings) {}
+                                  MavenInstallation installation, Map<Path, Charset> encodings,
+                                  Map<Path, String> writtenPoms) {}
 }

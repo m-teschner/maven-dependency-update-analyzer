@@ -14,6 +14,7 @@ import de.mdua.domain.AnalysisStatus;
 import de.mdua.domain.ArtifactKey;
 import de.mdua.domain.ArtifactVersion;
 import de.mdua.domain.VersionEditPlan.FileEdit;
+import de.mdua.domain.VersionEditPlan.ResolvedChange;
 import de.mdua.domain.VersionEditPlan.Scope;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -382,6 +383,51 @@ class MavenVersionPlannerTest {
                 .analyze(root, new AnalysisRun(mavenOptions, () -> false, ignored -> {}));
         assertEquals(AnalysisStatus.COMPLETE, snapshot.status(), () -> snapshot.issues().toString());
         assertEquals("1.0", snapshot.projects().getFirst().dependencies().getFirst().effectiveVersion());
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "mdua.tree.test.repository", matches = ".+")
+    void previewsTheEditedPomAfterCheckingTheProfileVariants() throws IOException {
+        Path repository = Path.of(System.getProperty("mdua.tree.test.repository")).toAbsolutePath();
+        var mavenOptions = new AnalysisOptions(options.userSettings(), List.of("work"), List.of(), true, false,
+                Optional.of(repository));
+        var library = new ArtifactKey("de.mdua.previewfixture", "library", "jar", Optional.empty());
+        var transitive = new ArtifactKey("de.mdua.previewfixture", "transitive", "jar", Optional.empty());
+        for (String version : List.of("1.0", "2.0")) {
+            artifact(repository, transitive, version, "");
+            artifact(repository, library, version, "<dependencies>" + dependencyXml(transitive, version) + "</dependencies>");
+        }
+        pom("pom.xml", """
+                <groupId>fixture</groupId><artifactId>parent</artifactId><version>1</version>
+                <packaging>pom</packaging>
+                <modules><module>api</module><module>batch</module></modules>
+                """);
+        child("api", """
+                <properties><library.version>2.0</library.version></properties>
+                <dependencies>%s</dependencies>
+                <profiles><profile><id>work</id>
+                  <properties>
+                    <library.version>2.0</library.version><!-- active override -->
+                  </properties>
+                </profile></profiles>
+                """.formatted(dependencyXml(library, "${library.version}")));
+        child("batch", "<dependencies>" + dependencyXml(library, "2.0") + "</dependencies>");
+        Path api = Path.of("api/pom.xml");
+        Path batch = Path.of("batch/pom.xml");
+        String original = Files.readString(root.resolve(api));
+
+        var plan = planner.preview(new Request(root, api, library, "1.0", Scope.SELECTED_POM, mavenOptions), () -> false);
+
+        assertEquals(List.of(new FileEdit(api, original, original.replace(
+                "2.0</library.version><!-- active override -->", "1.0</library.version><!-- active override -->"))),
+                plan.files());
+        assertEquals(List.of("2.0", "2.0"), plan.modules().stream().map(module -> module.before()).toList());
+        assertEquals(List.of("1.0", "2.0"), plan.modules().stream().map(module -> module.after()).toList());
+        assertTrue(plan.resolution().confirmed());
+        assertEquals(List.of(new ResolvedChange(api, transitive,
+                List.of("2.0"), List.of("1.0"))), plan.resolution().changes());
+        assertEquals(List.of(api, batch), plan.modules().stream().map(module -> module.pom()).toList());
+        assertEquals(original, Files.readString(root.resolve(api)));
     }
 
     private static void artifact(Path repository, ArtifactKey key, String version, String content) throws IOException {
