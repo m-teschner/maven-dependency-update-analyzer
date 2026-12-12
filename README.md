@@ -39,6 +39,8 @@ mvn javafx:run
 4. Rechts unten zeigt **Abhängigkeiten** zunächst den Zweig der links ausgewählten Bibliothek. Ein Klick auf eine andere Version in **Verfügbare Versionen** priorisiert deren Auflösung im gewählten Modul. Die Tabellen teilen laufende und bereits erfolgreich abgeschlossene Auflösungen der aktuellen Projektanalyse. **Herkunft und Pfade** zeigt die von Maven gemeldeten Konflikt- und Managementinformationen. Bei Konflikten und Duplikaten weist der aufgelöste Pfad den Übergang zur von Maven gewählten Version aus. Ausgeschlossene oder optionale Deklarationen können im Maven-Baum fehlen.
 5. Ein erneuter Klick auf **Analysieren** ruft die Versionslisten im Online-Modus erneut ab. Erfolgreich geladene Listen werden unter `~/.mdua/central-versions/` gespeichert und stehen für spätere Offline-Analysen zur Verfügung. Fehler zur ausgewählten Versionsliste stehen direkt unter der Tabelle. Diagnosen zum Maven-Aufruf stehen unter **Diagnosen**.
 
+Unter **Hintergrundprozesse** siehst du laufende und wartende Aufgaben sowie die letzten 60 beendeten Aufgaben der aktuellen Sitzung. Die Zahl am Tab zeigt, wie viele Aufgaben laufen oder warten. Bei der Projektanalyse erscheint der aktuelle Schritt, bei der Versionssuche der Fortschritt über alle Artefakte.
+
 ## Bibliotheksversion setzen
 
 Wähle eine direkte Abhängigkeit und öffne **Version setzen …**. Die markierte Katalogversion ist die Vorgabe im Dialog. Du kannst jede konkrete Version eingeben, auch eine ältere oder eine aus einem privaten Repository.

@@ -54,6 +54,7 @@ final class VersionEditDialog {
     private final Executor executor;
     private final VulnerabilityLookup vulnerabilityLookup;
     private final Executor vulnerabilityExecutor;
+    private final BackgroundActivities activities;
     private final ResourceBundle messages;
     private final Dialog<Void> dialog = new Dialog<>();
     private final Path root;
@@ -106,14 +107,15 @@ final class VersionEditDialog {
     @FXML private TextArea diff;
 
     VersionEditDialog(VersionEditWorkflow workflow, Executor executor, ResourceBundle messages,
-            VulnerabilityLookup vulnerabilityLookup, Executor vulnerabilityExecutor, Window owner,
-            Path root, Path pom, ArtifactKey key, String currentVersion, String destination, AnalysisOptions options,
+            VulnerabilityLookup vulnerabilityLookup, Executor vulnerabilityExecutor, BackgroundActivities activities,
+            Window owner, Path root, Path pom, ArtifactKey key, String currentVersion, String destination, AnalysisOptions options,
             Consumer<VersionEditPlan> applied) throws IOException {
         this.workflow = workflow;
         this.executor = executor;
         this.messages = messages;
         this.vulnerabilityLookup = vulnerabilityLookup;
         this.vulnerabilityExecutor = vulnerabilityExecutor;
+        this.activities = activities;
         this.root = root;
         this.pom = pom;
         this.key = key;
@@ -358,6 +360,7 @@ final class VersionEditDialog {
                 showEntry();
             }
         });
+        activities.track(work, saving ? "activities.edit.save" : "activities.edit.preview", "");
         executor.execute(work);
     }
 

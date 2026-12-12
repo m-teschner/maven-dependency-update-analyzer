@@ -34,16 +34,19 @@ public final class ProgramUpdates {
     private final Stage stage;
     private final Parent content;
     private final ResourceBundle messages;
+    private final BackgroundActivities activities;
     private final Consumer<String> openDocument;
     private final MenuItem check;
     private Task<String> running;
     private Dialog<Void> progress;
 
-    public ProgramUpdates(Stage stage, Parent content, ResourceBundle messages, Consumer<String> openDocument) {
+    public ProgramUpdates(Stage stage, Parent content, ResourceBundle messages, Consumer<String> openDocument,
+            BackgroundActivities activities) {
         this.stage = stage;
         this.content = content;
         this.messages = messages;
         this.openDocument = openDocument;
+        this.activities = activities;
         root = propertyPath("mdua.install.root");
         session = propertyPath("mdua.install.session");
         version = System.getProperty("mdua.install.version", "");
@@ -92,7 +95,7 @@ public final class ProgramUpdates {
                 }
                 throw new IOException(text("programUpdate.activationFailed"));
             }
-        }, ignored -> startBackgroundWork.run(), failure -> Platform.exit()));
+        }, "activities.program.activation", "", ignored -> startBackgroundWork.run(), failure -> Platform.exit()));
     }
 
     public void close() {
@@ -102,7 +105,7 @@ public final class ProgramUpdates {
     }
 
     private void check() {
-        runWithProgress(command("check", ""), text("programUpdate.checking"), result -> {
+        runWithProgress(command("check", ""), "activities.program.check", text("programUpdate.checking"), result -> {
             switch (result) {
                 case "current" -> show(Alert.AlertType.INFORMATION, text("programUpdate.current").formatted(version));
                 case "unpublished" -> show(Alert.AlertType.INFORMATION, text("programUpdate.unpublished"));
@@ -124,7 +127,8 @@ public final class ProgramUpdates {
             if (choice == notes) {
                 openDocument.accept(RELEASES + candidate);
             } else if (choice == install) {
-                runWithProgress(command("prepare", candidate), text("programUpdate.preparing"), ignored -> requestRestart(candidate));
+                runWithProgress(command("prepare", candidate), "activities.program.prepare",
+                        text("programUpdate.preparing"), ignored -> requestRestart(candidate));
             }
         });
     }
@@ -180,7 +184,8 @@ public final class ProgramUpdates {
         return new ArrayList<>(List.of("/bin/sh", launcher.toString()));
     }
 
-    private void runTask(Task<String> task, Consumer<String> onSuccess, Consumer<Throwable> onFailure) {
+    private void runTask(Task<String> task, String nameKey, String detail,
+            Consumer<String> onSuccess, Consumer<Throwable> onFailure) {
         running = task;
         content.setDisable(true);
         check.setDisable(true);
@@ -193,10 +198,11 @@ public final class ProgramUpdates {
             onFailure.accept(task.getException());
         });
         task.setOnCancelled(event -> finish());
+        activities.track(task, nameKey, detail);
         Thread.ofVirtual().name("program-update").start(task);
     }
 
-    private void runWithProgress(Task<String> task, String message, Consumer<String> onSuccess) {
+    private void runWithProgress(Task<String> task, String nameKey, String message, Consumer<String> onSuccess) {
         progress = new Dialog<>();
         progress.initOwner(stage);
         progress.setTitle(text("programUpdate.check"));
@@ -207,7 +213,7 @@ public final class ProgramUpdates {
         progress.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
         progress.setOnCloseRequest(event -> task.cancel(true));
         progress.show();
-        runTask(task, onSuccess, this::showFailure);
+        runTask(task, nameKey, message, onSuccess, this::showFailure);
     }
 
     private void finish() {

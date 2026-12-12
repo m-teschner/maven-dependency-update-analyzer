@@ -52,6 +52,9 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
@@ -77,6 +80,7 @@ public final class MainController {
     private final List<String> projectHistory;
     private final Consumer<List<String>> saveProjectHistory;
     private final Optional<VersionEditWorkflow> versionEdits;
+    private final BackgroundActivities activities;
     private final Map<SelectionKey, ReadOnlyStringWrapper> updateStatuses = new HashMap<>();
     private final Map<CatalogKey, List<SelectionKey>> queuedCatalogs = new LinkedHashMap<>();
     private final Map<CatalogKey, CheckedCatalog> checkedCatalogs = new HashMap<>();
@@ -84,6 +88,9 @@ public final class MainController {
     private Set<ReleaseType> releaseTypes;
     private Task<?> runningTask;
     private Task<CheckedCatalog> catalogTask;
+    private BackgroundActivities.Activity catalogActivity;
+    private int catalogTotal;
+    private int catalogFailures;
     private AnalysisView currentView;
     private FilteredDependencies displayedDependencies;
     private boolean snapshotStale;
@@ -125,6 +132,12 @@ public final class MainController {
     @FXML private ListView<String> projectList;
     @FXML private ListView<DiagnosticRow> diagnostics;
     @FXML private TextArea diagnosticDetail;
+    @FXML private Tab activitiesTab;
+    @FXML private TableView<BackgroundActivities.Activity> activitiesTable;
+    @FXML private TableColumn<BackgroundActivities.Activity, String> activityTime;
+    @FXML private TableColumn<BackgroundActivities.Activity, String> activityName;
+    @FXML private TableColumn<BackgroundActivities.Activity, String> activityState;
+    @FXML private TableColumn<BackgroundActivities.Activity, String> activityDetail;
     @FXML private VersionPaneController versionPaneController;
     @FXML private ReferencePaneController referencePaneController;
     @FXML private VulnerabilityPaneController vulnerabilityPaneController;
@@ -139,6 +152,14 @@ public final class MainController {
     public MainController(ProjectAnalysisService analysis, Executor executor, ResourceBundle messages,
             Executor versionExecutor, CentralVersionLookup central, List<String> projectHistory,
             Consumer<List<String>> saveProjectHistory, Optional<VersionEditWorkflow> versionEdits) {
+        this(analysis, executor, messages, versionExecutor, central, projectHistory, saveProjectHistory, versionEdits,
+                new BackgroundActivities(messages));
+    }
+
+    public MainController(ProjectAnalysisService analysis, Executor executor, ResourceBundle messages,
+            Executor versionExecutor, CentralVersionLookup central, List<String> projectHistory,
+            Consumer<List<String>> saveProjectHistory, Optional<VersionEditWorkflow> versionEdits,
+            BackgroundActivities activities) {
         this.analysis = analysis;
         this.executor = executor;
         this.messages = messages;
@@ -147,10 +168,12 @@ public final class MainController {
         this.projectHistory = List.copyOf(projectHistory);
         this.saveProjectHistory = saveProjectHistory;
         this.versionEdits = versionEdits;
+        this.activities = activities;
     }
 
     @FXML
     private void initialize() {
+        activities.showIn(activitiesTab, activitiesTable, activityTime, activityName, activityState, activityDetail);
         projectLabel.setLabelFor(projectPath.getEditor());
         projectPath.configure(projectHistory, saveProjectHistory, messages.getString("project.history.remove"),
                 this::clearProject);
@@ -190,10 +213,10 @@ public final class MainController {
         }
         dependencies.setColumnResizePolicy(TreeTableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         VulnerabilityRowStyle.install(dependencies, this::dependencyHighlight);
-        versionPaneController.setVulnerabilityLookup(vulnerabilityPaneController.lookup(),
-                vulnerabilityPaneController.executor());
-        referencePaneController.setVulnerabilityLookup(vulnerabilityPaneController.lookup(),
-                vulnerabilityPaneController.executor());
+        vulnerabilityPaneController.setActivities(activities);
+        var alternativeChecks = activities.tracking(vulnerabilityPaneController.executor(), "activities.osv.alternative");
+        versionPaneController.setVulnerabilityLookup(vulnerabilityPaneController.lookup(), alternativeChecks);
+        referencePaneController.setVulnerabilityLookup(vulnerabilityPaneController.lookup(), alternativeChecks);
         versionPaneController.setVersionSelectionListener(referencePaneController::selectAlternative);
         vulnerabilityPaneController.setHighlightsListener(this::applyHighlights);
         dependencies.setRoot(new TreeItem<>());
@@ -307,6 +330,8 @@ public final class MainController {
                 finish(task);
             }
         });
+        activities.track(task, "activities.analysis", messages.getString("scan.running"),
+                result -> BackgroundActivities.State.valueOf(result.analysisStatus().name()));
         executor.execute(task);
     }
 
@@ -460,6 +485,12 @@ public final class MainController {
         var key = queuedCatalogs.containsKey(preferred) ? preferred : queuedCatalogs.keySet().iterator().next();
         var rows = List.copyOf(queuedCatalogs.get(key));
         boolean offlineMode = currentView.offline();
+        if (catalogActivity == null) {
+            catalogTotal = queuedCatalogs.size();
+            catalogFailures = 0;
+            catalogActivity = activities.add(offlineMode ? "activities.catalog.offline" : "activities.catalog",
+                    catalogProgress());
+        }
         Task<CheckedCatalog> task = new Task<>() {
             @Override
             protected CheckedCatalog call() throws InterruptedException {
@@ -473,6 +504,11 @@ public final class MainController {
             }
         };
         catalogTask = task;
+        task.runningProperty().addListener((property, previous, running) -> {
+            if (running && catalogTask == task) {
+                catalogActivity.update(BackgroundActivities.State.RUNNING, catalogProgress());
+            }
+        });
         cancelButton.setDisable(false);
         task.setOnSucceeded(event -> finishCatalog(task, key, task.getValue()));
         task.setOnFailed(event -> {
@@ -489,6 +525,19 @@ public final class MainController {
         }
         catalogTask = null;
         var rows = queuedCatalogs.remove(key);
+        switch (result.result().status()) {
+            case UNAVAILABLE, INVALID_METADATA, UNSUPPORTED_COORDINATES, OFFLINE -> catalogFailures++;
+            default -> { }
+        }
+        if (queuedCatalogs.isEmpty()) {
+            var outcome = catalogFailures == 0 ? BackgroundActivities.State.COMPLETE
+                    : catalogFailures == catalogTotal ? BackgroundActivities.State.FAILED
+                    : BackgroundActivities.State.PARTIAL;
+            catalogActivity.update(outcome, catalogProgress());
+            catalogActivity = null;
+        } else {
+            catalogActivity.update(BackgroundActivities.State.RUNNING, catalogProgress());
+        }
         checkedCatalogs.put(key, result);
         rows.forEach(this::refreshUpdateLabel);
         var selected = selectedRow();
@@ -503,8 +552,17 @@ public final class MainController {
             catalogTask.cancel(true);
             catalogTask = null;
         }
+        if (catalogActivity != null) {
+            catalogActivity.update(BackgroundActivities.State.CANCELLED, catalogProgress());
+            catalogActivity = null;
+        }
         queuedCatalogs.clear();
         cancelButton.setDisable(runningTask == null);
+    }
+
+    private String catalogProgress() {
+        return format("activities.catalog.progress", catalogTotal - queuedCatalogs.size(), catalogTotal,
+                catalogFailures);
     }
 
     private void restoreSelection(SelectionKey key) {
@@ -566,7 +624,8 @@ public final class MainController {
         var root = currentView.root();
         try {
             var dialog = new VersionEditDialog(versionEdits.orElseThrow(), executor, messages,
-                    vulnerabilityPaneController.lookup(), vulnerabilityPaneController.executor(),
+                    vulnerabilityPaneController.lookup(), activities.tracking(vulnerabilityPaneController.executor(),
+                            "activities.osv.preview"), activities,
                     projectPath.getScene().getWindow(), root, row.pom(), row.declaration().artifactKey(),
                     row.declaration().effectiveVersion(), target, options(), plan -> {
                         savedVersion = new SelectionKey(row.pom(), plan.library(), plan.targetVersion());

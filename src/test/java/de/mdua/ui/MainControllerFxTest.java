@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.mdua.MainApplication;
 import de.mdua.app.AnalysisOptions;
+import de.mdua.app.AnalysisProgress;
 import de.mdua.app.ProjectAnalysisService;
 import de.mdua.app.ProjectTreeReader;
 import de.mdua.app.VersionDependencyLookup;
@@ -260,6 +261,7 @@ class MainControllerFxTest {
             assertEquals(Optional.of(selectedRepository), run.options().localRepository());
             assertTrue(run.options().refresh());
             if (invocations.incrementAndGet() == 4) {
+                run.report(AnalysisProgress.Stage.MAVEN_TREE, 17);
                 entered.countDown();
                 try {
                     unblock.await(8, TimeUnit.SECONDS);
@@ -596,6 +598,14 @@ class MainControllerFxTest {
                 return null;
             });
             await(cancel::isDisabled);
+            fx(() -> {
+                var activityTable = (TableView<?>) tabs.getTabs().getLast().getContent();
+                assertTrue(IntStream.range(0, activityTable.getItems().size()).anyMatch(index ->
+                        "Versionssuche in Maven Central".equals(activityTable.getColumns().get(1).getCellData(index))
+                        && "Unvollständig".equals(activityTable.getColumns().get(2).getCellData(index))
+                        && activityTable.getColumns().get(3).getCellData(index).toString().contains("von 1.200")));
+                return null;
+            });
             int beforeOffline = catalogRequests.get();
             fx(() -> {
                 ((Button) scene.lookup("#scanButton")).fire();
@@ -618,8 +628,18 @@ class MainControllerFxTest {
             fx(() -> {
                 assertTrue(stale.isVisible());
                 assertEquals(1_200, table.getRoot().getChildren().size());
+                var activityTab = tabs.getTabs().getLast();
+                tabs.getSelectionModel().select(activityTab);
+                var activityTable = (TableView<?>) activityTab.getContent();
+                assertTrue(activityTab.getText().startsWith("Hintergrundprozesse ("));
+                assertEquals("Projektanalyse", activityTable.getColumns().get(1).getCellData(0));
+                assertEquals("Läuft", activityTable.getColumns().get(2).getCellData(0));
+                assertEquals("Maven-Dependency-Bäume · 17 POMs verarbeitet",
+                        activityTable.getColumns().get(3).getCellData(0));
                 ((Button) scene.lookup("#cancelButton")).fire();
                 assertEquals("Abgebrochen", ((Label) scene.lookup("#status")).getText());
+                assertEquals("Abgebrochen", activityTable.getColumns().get(2).getCellData(0));
+                tabs.getSelectionModel().selectFirst();
                 ((ComboBox<?>) scene.lookup("#projectPath")).getEditor().setText(directory.resolve("other").toString());
                 assertEquals(2, savedHistory.size());
                 assertTrue(table.getRoot().getChildren().isEmpty());

@@ -9,6 +9,8 @@ import de.mdua.maven.MavenProjectModels;
 import de.mdua.maven.MavenVersionPlanner;
 import de.mdua.security.OsvScanner;
 import de.mdua.ui.ApplicationIcon;
+import de.mdua.ui.BackgroundActivities;
+import de.mdua.ui.BackgroundActivities.State;
 import de.mdua.ui.MainController;
 import de.mdua.ui.ProgramUpdates;
 import de.mdua.ui.ReferencePaneController;
@@ -74,18 +76,38 @@ public final class MainApplication extends Application {
     @Override
     public void start(Stage stage) throws IOException {
         ResourceBundle messages = ResourceBundle.getBundle("de.mdua.messages", Locale.GERMAN);
+        var activities = new BackgroundActivities(messages);
         FXMLLoader loader = new FXMLLoader(MainApplication.class.getResource("main-view.fxml"), messages);
         var models = MavenProjectModels.forCurrentUser();
         var analysis = new ProjectAnalysisService(models);
         var planner = new MavenVersionPlanner(models);
-        var candidates = new VersionDependencyCache(planner, dependencyExecutor, dependencyExecutor);
+        var candidates = new VersionDependencyCache(planner, dependencyExecutor, dependencyExecutor, request -> {
+            var module = request.module().startsWith(request.root())
+                    ? request.root().relativize(request.module()) : request.module();
+            var activity = activities.add("activities.candidate", request.artifact() + " · " + module);
+            return state -> activity.update(switch (state) {
+                case RUNNING -> State.RUNNING;
+                case COMPLETE -> State.COMPLETE;
+                case PARTIAL -> State.PARTIAL;
+                case FAILED -> State.FAILED;
+                case CANCELLED -> State.CANCELLED;
+            });
+        });
         var clock = Clock.systemDefaultZone();
         var versions = new CentralVersionCache(new MavenCentralVersions(centralHttp),
                 Path.of(System.getProperty("user.home"), ".mdua", "central-versions"), clock);
         var main = new MainController(analysis, analysisExecutor, messages,
                 versionExecutor, versions, savedProjects,
-                folders -> historyExecutor.execute(() -> projectHistory.save(folders)),
-                Optional.of(planner));
+                folders -> historyExecutor.execute(() -> {
+                    var activity = activities.add("activities.history", "");
+                    activity.update(State.RUNNING);
+                    try {
+                        activity.update(projectHistory.save(folders) ? State.COMPLETE : State.FAILED);
+                    } catch (RuntimeException exception) {
+                        activity.update(State.FAILED);
+                        throw exception;
+                    }
+                }), Optional.of(planner), activities);
         var lookup = new OsvScanner(osvHttp, Path.of(System.getProperty("user.home"), ".mdua", "osv-maven.zip"), clock);
         var vulnerabilities = new VulnerabilityPaneController(messages, vulnerabilityExecutor, lookup,
                 getHostServices()::showDocument);
@@ -107,7 +129,7 @@ public final class MainApplication extends Application {
         stage.setMinWidth(840);
         stage.setMinHeight(460);
         VBox content = loader.load();
-        programUpdates = new ProgramUpdates(stage, content, messages, getHostServices()::showDocument);
+        programUpdates = new ProgramUpdates(stage, content, messages, getHostServices()::showDocument, activities);
         stage.setScene(new Scene(content, 1440, 820));
         if (programUpdates.installed()) {
             content.getChildren().addFirst(programUpdates.menu());
@@ -124,13 +146,22 @@ public final class MainApplication extends Application {
             @Override
             public void run() {
                 var today = LocalDate.now(clock);
+                var activity = activities.add("activities.osv.refresh", "");
+                activity.update(State.RUNNING);
                 try {
-                    if (lookup.refresh() || !today.equals(lastDate)) {
+                    var result = lookup.refreshStatus();
+                    activity.update(result == OsvScanner.RefreshStatus.FAILED ? State.FAILED : State.COMPLETE,
+                            messages.getString("activities.osv.refresh." + result));
+                    if (result == OsvScanner.RefreshStatus.UPDATED || !today.equals(lastDate)) {
                         Platform.runLater(main::refreshVulnerabilities);
                     }
                     lastDate = today;
                 } catch (InterruptedException exception) {
+                    activity.update(State.CANCELLED);
                     Thread.currentThread().interrupt();
+                } catch (RuntimeException exception) {
+                    activity.update(State.FAILED);
+                    throw exception;
                 }
             }
         }, 0, 15, TimeUnit.MINUTES));

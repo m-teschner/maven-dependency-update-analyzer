@@ -65,19 +65,25 @@ public final class OsvScanner implements VulnerabilityLookup {
 
     /** Called by the background scheduler. The ZIP timestamp records the last successful download. */
     public boolean refresh() throws InterruptedException {
+        return refreshStatus() == RefreshStatus.UPDATED;
+    }
+
+    public RefreshStatus refreshStatus() throws InterruptedException {
         synchronized (refreshLock) {
             return refreshExport();
         }
     }
 
-    private boolean refreshExport() throws InterruptedException {
+    public enum RefreshStatus { UPDATED, CURRENT, ALREADY_ATTEMPTED, FAILED }
+
+    private RefreshStatus refreshExport() throws InterruptedException {
         var today = LocalDate.now(clock);
         if (today.equals(lastAttempt)) {
-            return false;
+            return RefreshStatus.ALREADY_ATTEMPTED;
         }
         try {
             if (isCurrent(Optional.of(Files.getLastModifiedTime(export).toInstant()))) {
-                return false;
+                return RefreshStatus.CURRENT;
             }
         } catch (NoSuchFileException ignored) {
             // The first download has no prior timestamp.
@@ -93,13 +99,13 @@ public final class OsvScanner implements VulnerabilityLookup {
                 var index = readIndex(temporary, true);
                 Files.setLastModifiedTime(temporary, FileTime.from(clock.instant()));
                 publishExport(temporary, new IndexedExport(stamp(temporary), index));
-                return true;
+                return RefreshStatus.UPDATED;
             } finally {
                 Files.deleteIfExists(temporary);
             }
         } catch (IOException exception) {
             LOG.warn("OSV Maven ZIP refresh failed ({})", exception.getClass().getSimpleName());
-            return false;
+            return RefreshStatus.FAILED;
         }
     }
 

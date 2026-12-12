@@ -19,6 +19,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** Shares candidate resolutions within the current analysis, including requests already in progress. */
@@ -30,6 +32,7 @@ public final class VersionDependencyCache {
     private final VersionDependencyLookup lookup;
     private final Executor executor;
     private final ScheduledExecutorService scheduler;
+    private final Function<Request, Consumer<ResolutionState>> observeResolution;
     private final Map<Request, Entry> requests = new LinkedHashMap<>();
     private final Map<Request, Result> completed = new LinkedHashMap<>(CAPACITY, 0.75f, true);
     private int activeTasks;
@@ -37,9 +40,15 @@ public final class VersionDependencyCache {
     private int cachedOccurrences;
 
     public VersionDependencyCache(VersionDependencyLookup lookup, Executor executor, ScheduledExecutorService scheduler) {
+        this(lookup, executor, scheduler, request -> state -> {});
+    }
+
+    public VersionDependencyCache(VersionDependencyLookup lookup, Executor executor, ScheduledExecutorService scheduler,
+            Function<Request, Consumer<ResolutionState>> observeResolution) {
         this.lookup = lookup;
         this.executor = executor;
         this.scheduler = scheduler;
+        this.observeResolution = observeResolution;
     }
 
     public synchronized Subscription request(Request request, boolean selected) {
@@ -47,7 +56,7 @@ public final class VersionDependencyCache {
         if (cached != null) {
             return new Subscription(CompletableFuture.completedFuture(cached), () -> {});
         }
-        var entry = requests.computeIfAbsent(request, key -> new Entry());
+        var entry = requests.computeIfAbsent(request, key -> new Entry(observeResolution.apply(key)));
         entry.subscribers++;
         if (selected) {
             entry.selectedSubscribers++;
@@ -140,6 +149,7 @@ public final class VersionDependencyCache {
     }
 
     private void resolve(Request request, Entry entry) {
+        entry.observer.accept(ResolutionState.RUNNING);
         BooleanSupplier cancelled = () -> entry.task.isCancelled() || Thread.currentThread().isInterrupted();
         try {
             var tree = lookup.dependencies(request, cancelled).tree();
@@ -190,6 +200,8 @@ public final class VersionDependencyCache {
         }
     }
 
+    public enum ResolutionState { RUNNING, COMPLETE, PARTIAL, FAILED, CANCELLED }
+
     public static final class Subscription implements AutoCloseable {
         private final CompletionStage<Result> result;
         private final Runnable release;
@@ -214,9 +226,23 @@ public final class VersionDependencyCache {
 
     private static final class Entry {
         private final CompletableFuture<Result> result = new CompletableFuture<>();
+        private final Consumer<ResolutionState> observer;
         private FutureTask<Void> task;
         private int subscribers;
         private int selectedSubscribers;
+
+        private Entry(Consumer<ResolutionState> observer) {
+            this.observer = observer;
+            result.whenComplete((resolved, failure) -> {
+                if (failure instanceof CancellationException) {
+                    observer.accept(ResolutionState.CANCELLED);
+                } else if (failure != null) {
+                    observer.accept(ResolutionState.FAILED);
+                } else {
+                    observer.accept(resolved.branch().complete() ? ResolutionState.COMPLETE : ResolutionState.PARTIAL);
+                }
+            });
+        }
 
         private void cancel() {
             if (task != null) {

@@ -37,7 +37,7 @@ public final class ProjectFolderHistory {
         }
     }
 
-    public void save(List<String> folders) {
+    public boolean save(List<String> folders) {
         var properties = new Properties();
         for (int index = 0; index < folders.size(); index++) {
             properties.setProperty("folder." + index, folders.get(index));
@@ -57,8 +57,10 @@ public final class ProjectFolderHistory {
             } finally {
                 Files.deleteIfExists(temporary);
             }
+            return true;
         } catch (IOException exception) {
             LOG.warn("Project folder history could not be saved ({})", exception.getClass().getSimpleName());
+            return false;
         }
     }
 }
