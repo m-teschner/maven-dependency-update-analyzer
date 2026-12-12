@@ -49,13 +49,11 @@ jobs:
           architecture: x64
           set-default: true
           cache: maven
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: packaging/bootstrap/go.mod
-          cache: false
       - name: Tests und Paketbau
         shell: pwsh
         run: |
+          python -B ./packaging/setup/test_bootstrap.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/tests/release-jdk.test.ps1
           ./packaging/build-release.ps1
       - uses: actions/upload-artifact@v7

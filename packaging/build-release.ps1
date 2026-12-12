@@ -2,8 +2,7 @@
 param(
     [string] $TestVersion,
     [string] $MavenArchive,
-    [string] $MavenRepository,
-    [string] $Go = 'go'
+    [string] $MavenRepository
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +14,15 @@ if (-not ($IsWindows -or $IsLinux) -or
 function Invoke-Checked([string] $File, [string[]] $Arguments) {
     & $File @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code ${LASTEXITCODE}: $File" }
+}
+
+function New-ReleaseZip([string] $Path, [System.Collections.IDictionary] $Files) {
+    $zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($entry in $Files.GetEnumerator()) {
+            [void] [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $entry.Value, $entry.Key)
+        }
+    } finally { $zip.Dispose() }
 }
 
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -40,14 +48,12 @@ if ($expected.Count -ne 2 -or $expected[0] -cnotmatch '^[a-f0-9]{128}$' -or $exp
     throw 'The Maven version and pinned distribution checksum disagree.'
 }
 
-$goCommand = (Get-Command $Go -CommandType Application | Select-Object -First 1).Source
 $scratch = [IO.Directory]::CreateTempSubdirectory('mdua-build-').FullName
 $mvnName = if ($IsWindows) { 'mvn.cmd' } else { 'mvn' }
-$bootstrapName = if ($IsWindows) { 'mdua.exe' } else { 'mdua' }
+$packagePlatform = if ($IsWindows) { 'windows-x64' } else { 'linux-x64' }
 $target = Join-Path $root 'target'
 $image = Join-Path $target 'release-input'
 $output = Join-Path $target 'release'
-$bootstrap = Join-Path $target $bootstrapName
 
 Push-Location -LiteralPath $root
 try {
@@ -101,16 +107,37 @@ try {
         libraries = $libraries
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $app.FullName 'runtime-downloads.json') -Encoding utf8
 
-    $env:CGO_ENABLED = '0'
-    Push-Location -LiteralPath (Join-Path $PSScriptRoot 'bootstrap')
-    try {
-        Invoke-Checked $goCommand @('test', './...')
-        Invoke-Checked $goCommand @('build', '-trimpath', '-buildvcs=false', '-o', $bootstrap, '.')
-    } finally { Pop-Location }
-    $goRoot = & $goCommand env GOROOT
-    if ($LASTEXITCODE -ne 0) { throw 'Could not determine the Go distribution directory.' }
-    Invoke-Checked $bootstrap @('package', '-version', $releaseVersion, '-image', $image, '-output', $output,
-        '-go-license', (Join-Path $goRoot 'LICENSE'))
+    $applicationFiles = [ordered] @{}
+    $records = [ordered] @{}
+    foreach ($name in @('analyzer.jar', 'LICENSE', 'THIRD_PARTY.md', 'runtime-downloads.json')) {
+        $file = Get-Item -LiteralPath (Join-Path $app.FullName $name)
+        $entry = "app/$name"
+        $applicationFiles[$entry] = $file.FullName
+        $records[$entry] = @{ size = $file.Length; sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
+    }
+    $manifestPath = Join-Path $scratch 'package-manifest.json'
+    @{ product = 'mdua'; protocol = 1; kind = 'app'; identity = $releaseVersion; files = $records } |
+        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+    $applicationFiles['package-manifest.json'] = $manifestPath
+
+    $setup = Join-Path $PSScriptRoot 'setup'
+    $instructions = Join-Path $scratch 'INSTALLATION.txt'
+    $setupFiles = [ordered] @{
+        'bootstrap.py' = Join-Path $setup 'bootstrap.py'
+        'LICENSE' = Join-Path $root 'LICENSE'
+        'INSTALLATION.txt' = $instructions
+    }
+    if ($IsWindows) {
+        $setupFiles['mdua.ps1'] = Join-Path $setup 'mdua.ps1'
+        $setupFiles['Installieren.cmd'] = Join-Path $setup 'Installieren.cmd'
+        Set-Content -LiteralPath $instructions -Value 'ZIP entpacken und Installieren.cmd öffnen. Eine Internetverbindung ist erforderlich.' -Encoding utf8
+    } else {
+        $setupFiles['mdua.sh'] = Join-Path $setup 'mdua.sh'
+        Set-Content -LiteralPath $instructions -Value 'ZIP entpacken und sh ./mdua.sh install ausführen. Eine Internetverbindung ist erforderlich.' -Encoding utf8
+    }
+    [void] [IO.Directory]::CreateDirectory($output)
+    New-ReleaseZip (Join-Path $output "mdua-$releaseVersion-app.zip") $applicationFiles
+    New-ReleaseZip (Join-Path $output "mdua-setup-$packagePlatform.zip") $setupFiles
     Get-ChildItem -LiteralPath $output -Filter '*.zip' -File | Sort-Object Name | ForEach-Object {
         '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
     } | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS') -Encoding ascii

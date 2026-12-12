@@ -17,13 +17,18 @@ $app = ($shared | Where-Object Name -CEQ "mdua-$Version-app.zip").Path
 $directory = [IO.Directory]::CreateTempSubdirectory('mdua-verify-').FullName
 try {
     Expand-Archive -LiteralPath $setup -DestinationPath $directory
-    $launcher = Join-Path $directory $(if ($IsWindows) { 'mdua.exe' } else { 'mdua' })
-    $smokeArguments = @('smoke', '-version', $Version, '-app', $app)
+    $launcher = Join-Path $directory $(if ($IsWindows) { 'mdua.ps1' } else { 'mdua.sh' })
+    $expectedSetup = @('bootstrap.py', 'INSTALLATION.txt', 'LICENSE')
+    $expectedSetup += if ($IsWindows) { @('mdua.ps1', 'Installieren.cmd') } else { 'mdua.sh' }
+    if (Compare-Object @((Get-ChildItem -LiteralPath $directory -Force).Name) $expectedSetup -CaseSensitive) {
+        throw "Unexpected setup files for $platform."
+    }
+    $smokeArguments = @('smoke', '-root', (Join-Path $directory 'test-installation'), '-version', $Version, '-app', $app)
     if ($IsWindows) {
-        Invoke-ReleaseCommand $launcher $smokeArguments
+        $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        Invoke-ReleaseCommand $powershell (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher) + $smokeArguments)
     } else {
-        Invoke-ReleaseCommand 'chmod' @('+x', $launcher)
-        Invoke-ReleaseCommand 'xvfb-run' (@('-a', $launcher) + $smokeArguments)
+        Invoke-ReleaseCommand 'xvfb-run' (@('-a', 'sh', $launcher) + $smokeArguments)
     }
 } finally {
     if ([IO.Path]::GetDirectoryName($directory) -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())) {

@@ -14,7 +14,7 @@ Die Maven-Laufzeitbibliotheken liegen als separate JAR-Dateien unter `app/lib`. 
 
 ## Lizenzen und Datenquellen für beide Plattformen
 
-Die Release-Archive enthalten die Liste der benötigten Downloads. Bei der Installation werden die Java-Lizenzhinweise unter `runtime/legal` und die Maven-Lizenzhinweise unter `maven` aus den jeweiligen Originaldistributionen übernommen. Die Go-Lizenz liegt dem Setup-Archiv als `GO-LICENSE.txt` bei.
+Die Release-Archive enthalten die Liste der benötigten Downloads. Bei der Installation werden die Java-Lizenzhinweise unter `runtime/legal` und die Maven-Lizenzhinweise unter `maven` aus den jeweiligen Originaldistributionen übernommen. Automatisch bezogenes Python liegt mit den Lizenzhinweisen seiner Distribution unter `bootstrap-runtime`. [Python-Lizenz](https://docs.python.org/3/license.html) · [Python Build Standalone](https://docs.astral.sh/python-build-standalone/)
 
 - JavaFX 25.0.5 steht unter GPLv2 mit Classpath Exception. [OpenJFX 25](https://openjfx.io/highlights/25/) · [OpenJFX-Quellen und Lizenz](https://github.com/openjdk/jfx25u)
 - Maven 3.9.15 und Maven Resolver 1.9.27 stehen unter Apache License 2.0. [Maven-3.9.15-Quellstand](https://maven.apache.org/docs/3.9.15/release-notes.html) · [Resolver-1.9.27-Quellstand](https://github.com/apache/maven-resolver/tree/maven-resolver-1.9.27)
