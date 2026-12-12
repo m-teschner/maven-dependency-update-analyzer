@@ -36,7 +36,9 @@ jobs:
         run: ./scripts/pruefe-release.ps1 -Tag $env:GITHUB_REF_NAME -DefaultBranch $env:DEFAULT_BRANCH
       - name: Release-Skript gegen lokales Git-Repository prüfen
         shell: pwsh
-        run: ./scripts/tests/veroeffentliche-version.test.ps1
+        run: |
+          ./scripts/tests/veroeffentliche-version.test.ps1
+          ./scripts/tests/veroeffentliche-version.test.ps1 -WithBom
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
