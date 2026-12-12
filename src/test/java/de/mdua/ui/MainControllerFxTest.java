@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.mdua.MainApplication;
+import de.mdua.app.AnalysisOptions;
 import de.mdua.app.ProjectAnalysisService;
 import de.mdua.app.ProjectTreeReader;
 import de.mdua.app.VersionDependencyLookup;
@@ -17,6 +18,7 @@ import de.mdua.app.VersionEditWriter;
 import de.mdua.config.CentralVersionCache;
 import de.mdua.domain.ArtifactKey;
 import de.mdua.domain.ArtifactVersion;
+import de.mdua.domain.DependencyDeclaration;
 import de.mdua.domain.ModelStatus;
 import de.mdua.domain.ProjectPom;
 import de.mdua.domain.VersionEditPlan;
@@ -45,6 +47,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -97,6 +100,52 @@ class MainControllerFxTest {
     @AfterAll
     static void stopToolkit() {
         Platform.exit();
+    }
+
+    @Test
+    void resolvesTwoVisibleAlternativesAndRefillsTheFirstFinishedSlot() throws Exception {
+        var tasks = new LinkedBlockingQueue<Runnable>();
+        var resolved = new ArrayList<String>();
+        var pom = directory.resolve("pom.xml");
+        var cache = new VersionDependencyCache((request, cancelled) -> {
+            resolved.add(request.artifact().version());
+            var root = new DependencyTreeGraph.Entry(-1, request.artifact(), "compile",
+                    Optional.empty(), false, Optional.empty());
+            return VersionDependencyLookup.Result.from(new DependencyTreeGraph.Module(pom, List.of(root)), false);
+        }, tasks::add);
+        var controller = fx(() -> {
+            var messages = ResourceBundle.getBundle("de.mdua.messages", Locale.GERMAN);
+            var pane = new VersionPaneController(messages, cache);
+            var loader = new FXMLLoader(MainApplication.class.getResource("version-pane.fxml"), messages);
+            loader.setControllerFactory(type -> pane);
+            loader.load();
+            var dependency = new DependencyDeclaration("fixture", "library", "jar", Optional.empty(), "1",
+                    Optional.empty(), "compile", false, Optional.empty(), Optional.empty(), Optional.empty(), false,
+                    List.of());
+            pane.showResult(directory, pom, dependency,
+                    new CentralVersionLookup.Result(CentralVersionLookup.Status.LOADED, Set.of("1", "2", "3", "4")),
+                    AnalysisOptions.DEFAULT);
+            return pane;
+        });
+        try {
+            assertEquals(2, tasks.size());
+            var newest = tasks.remove();
+            tasks.remove().run();
+            fx(() -> null);
+            assertEquals(1, tasks.size());
+            assertEquals(List.of("3"), resolved);
+
+            tasks.remove().run();
+            newest.run();
+            fx(() -> null);
+            assertEquals(List.of("3", "2", "4"), resolved);
+            assertTrue(tasks.isEmpty());
+        } finally {
+            fx(() -> {
+                controller.clear();
+                return null;
+            });
+        }
     }
 
     @Test
@@ -233,7 +282,7 @@ class MainControllerFxTest {
                     };
                     return VersionDependencyLookup.Result.from(new DependencyTreeGraph.Module(pom, entries), false);
                 };
-                var candidates = new VersionDependencyCache(candidateTrees, executor, executor);
+                var candidates = new VersionDependencyCache(candidateTrees, executor);
                 loader.setController(controller);
                 loader.setControllerFactory(type -> {
                     if (type == ReferencePaneController.class) {

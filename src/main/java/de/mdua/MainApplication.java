@@ -48,8 +48,9 @@ public final class MainApplication extends Application {
             1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
             Thread.ofPlatform().daemon().name("maven-central-versions").factory(),
             new ThreadPoolExecutor.DiscardOldestPolicy());
-    private final ExecutorService catalogDependencyExecutor = dependencyExecutor("catalog-dependency-trees");
-    private final ExecutorService selectedDependencyExecutor = dependencyExecutor("selected-dependency-tree");
+    private final ExecutorService dependencyExecutor = Executors.newFixedThreadPool(
+            VersionDependencyCache.MAX_CONCURRENT_RESOLUTIONS,
+            Thread.ofPlatform().daemon().name("version-dependency-tree-", 1).factory());
     private final HttpClient centralHttp = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ExecutorService vulnerabilityExecutor = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("osv-vulnerabilities").factory());
@@ -77,7 +78,7 @@ public final class MainApplication extends Application {
         var models = MavenProjectModels.forCurrentUser();
         var analysis = new ProjectAnalysisService(models);
         var planner = new MavenVersionPlanner(models);
-        var candidates = new VersionDependencyCache(planner, catalogDependencyExecutor, selectedDependencyExecutor);
+        var candidates = new VersionDependencyCache(planner, dependencyExecutor);
         var clock = Clock.systemDefaultZone();
         var versions = new CentralVersionCache(new MavenCentralVersions(centralHttp),
                 Path.of(System.getProperty("user.home"), ".mdua", "central-versions"), clock);
@@ -146,8 +147,7 @@ public final class MainApplication extends Application {
         }
         analysisExecutor.shutdownNow();
         versionExecutor.shutdownNow();
-        catalogDependencyExecutor.shutdownNow();
-        selectedDependencyExecutor.shutdownNow();
+        dependencyExecutor.shutdownNow();
         vulnerabilityExecutor.shutdownNow();
         historyExecutor.shutdown();
         centralHttp.shutdownNow();
@@ -156,16 +156,5 @@ public final class MainApplication extends Application {
 
     public static void main(String[] args) {
         launch(args);
-    }
-
-    private static ExecutorService dependencyExecutor(String name) {
-        return new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
-                Thread.ofPlatform().daemon().name(name).factory()) {
-            @Override
-            public void execute(Runnable command) {
-                purge();
-                super.execute(command);
-            }
-        };
     }
 }

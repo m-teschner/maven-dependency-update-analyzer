@@ -12,10 +12,15 @@ import de.mdua.domain.ArtifactVersion;
 import de.mdua.graph.DependencyTreeGraph;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -23,30 +28,76 @@ class VersionDependencyCacheTest {
     private static final Path POM = Path.of("fixture", "pom.xml");
 
     @Test
-    void sharesWorkAndUsesTheInteractiveExecutorForNewSelections() {
-        var catalog = new ArrayDeque<Runnable>();
-        var interactive = new ArrayDeque<Runnable>();
-        var calls = new AtomicInteger();
+    void promotesTheSelectedRequestAndSharesQueuedAndRunningWork() {
+        var tasks = new ArrayDeque<Runnable>();
+        var calls = new ArrayList<String>();
         var cache = new VersionDependencyCache((request, cancelled) -> {
-            calls.incrementAndGet();
+            calls.add(request.artifact().version());
             return result(request, false);
-        }, catalog::add, interactive::add);
-        var request = request("2");
-        try (var background = cache.request(request, false);
-                var selection = cache.request(request, true);
-                var otherSelection = cache.request(request("3"), true)) {
-            var shared = selection.result().toCompletableFuture();
-            assertEquals(1, catalog.size());
-            assertEquals(1, interactive.size());
-            background.close();
-            assertFalse(shared.isDone());
-            interactive.remove().run();
-            assertTrue(otherSelection.result().toCompletableFuture().isDone());
-            catalog.remove().run();
-            try (var reused = cache.request(request, true)) {
-                assertSame(shared.join(), reused.result().toCompletableFuture().join());
+        }, tasks::add);
+        var selectedRequest = request("5");
+        try (var first = cache.request(request("2"), false);
+                var second = cache.request(request("3"), false);
+                var waiting = cache.request(request("4"), false);
+                var queuedSelection = cache.request(selectedRequest, false);
+                var selected = cache.request(selectedRequest, true)) {
+            assertEquals(2, tasks.size());
+            tasks.remove().run();
+            assertEquals(2, tasks.size());
+            try (var joined = cache.request(selectedRequest, true)) {
+                tasks.remove().run();
+                tasks.remove().run();
+                assertEquals(List.of("2", "3", "5"), calls);
+                assertFalse(waiting.result().toCompletableFuture().isDone());
+                assertSame(selected.result().toCompletableFuture().join(), joined.result().toCompletableFuture().join());
+                assertSame(selected.result().toCompletableFuture().join(),
+                        queuedSelection.result().toCompletableFuture().join());
             }
-            assertEquals(2, calls.get());
+            tasks.remove().run();
+            assertEquals(List.of("2", "3", "5", "4"), calls);
+        }
+    }
+
+    @Test
+    void waitsForCancelledWorkToExitBeforeStartingTheNextSelection() throws Exception {
+        var tasks = new LinkedBlockingDeque<Runnable>();
+        var started = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        var allowExit = new CountDownLatch(1);
+        var cache = new VersionDependencyCache((request, cancelled) -> {
+            if (request.artifact().version().equals("2")) {
+                started.countDown();
+                try {
+                    allowExit.await();
+                } catch (InterruptedException exception) {
+                    interrupted.countDown();
+                    try {
+                        allowExit.await();
+                    } catch (InterruptedException again) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            return result(request, false);
+        }, tasks::add);
+        try (var abandoned = cache.request(request("2"), false);
+                var other = cache.request(request("3"), false);
+                var selected = cache.request(request("4"), true)) {
+            Thread worker = Thread.ofPlatform().daemon().start(tasks.remove());
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                abandoned.close();
+                assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+                assertEquals(1, tasks.size());
+                assertFalse(selected.result().toCompletableFuture().isDone());
+            } finally {
+                allowExit.countDown();
+                assertTrue(worker.join(Duration.ofSeconds(5)));
+            }
+            assertEquals(2, tasks.size());
+            tasks.removeLast().run();
+            assertTrue(selected.result().toCompletableFuture().join().branch().complete());
+            tasks.remove().run();
         }
     }
 
@@ -57,7 +108,7 @@ class VersionDependencyCacheTest {
         var cache = new VersionDependencyCache((request, cancelled) -> {
             calls.incrementAndGet();
             return result(request, false);
-        }, tasks::add, tasks::add);
+        }, tasks::add);
         var request = request("2");
         try (var abandoned = cache.request(request, false)) {
             abandoned.close();
@@ -89,7 +140,7 @@ class VersionDependencyCacheTest {
                 throw new IOException("fixture");
             }
             return result(request, attempt == 2);
-        }, Runnable::run, Runnable::run);
+        }, Runnable::run);
         var request = request("2");
         try (var failed = cache.request(request, true);
                 var partial = cache.request(request, true);

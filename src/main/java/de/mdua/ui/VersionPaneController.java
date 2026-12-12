@@ -59,8 +59,7 @@ public final class VersionPaneController {
     private VulnerabilityLookup vulnerabilityLookup;
     private Executor vulnerabilityExecutor;
     private Task<Map<Coordinate, Check>> vulnerabilityTask;
-    private Subscription transitiveTask;
-    private String resolvingVersion;
+    private final Map<String, Subscription> transitiveTasks = new HashMap<>();
     private final Map<String, Candidate> candidates = new HashMap<>();
     private List<String> visibleAlternatives = List.of();
     private Context context;
@@ -244,10 +243,14 @@ public final class VersionPaneController {
             visibleAlternatives = context == null || dependencyLookup.isEmpty() ? List.of()
                     : versions.getItems().reversed().stream().filter(item -> !item.equals(selection.current()))
                             .map(item -> item.version().version()).toList();
-            if (resolvingVersion != null && !visibleAlternatives.contains(resolvingVersion)) {
-                stopTransitiveCheck();
-            }
-            checkNextAlternative();
+            transitiveTasks.entrySet().removeIf(entry -> {
+                if (visibleAlternatives.contains(entry.getKey())) {
+                    return false;
+                }
+                entry.getValue().close();
+                return true;
+            });
+            checkAlternatives();
             scanVulnerabilities();
         }
     }
@@ -297,27 +300,29 @@ public final class VersionPaneController {
         }
     }
 
-    private void checkNextAlternative() {
-        if (transitiveTask != null) {
-            return;
+    private void checkAlternatives() {
+        for (String version : visibleAlternatives) {
+            if (transitiveTasks.size() == VersionDependencyCache.MAX_CONCURRENT_RESOLUTIONS) {
+                return;
+            }
+            if (!candidates.containsKey(version) && !transitiveTasks.containsKey(version)) {
+                checkAlternative(version);
+            }
         }
-        var next = visibleAlternatives.stream().filter(version -> !candidates.containsKey(version)).findFirst();
-        if (next.isEmpty()) {
-            return;
-        }
-        String version = next.orElseThrow();
+    }
+
+    private void checkAlternative(String version) {
         var request = new Request(context.root(), selectedModule, new ArtifactVersion(selectedKey, version), context.options());
         var task = dependencyLookup.orElseThrow().request(request, false);
-        resolvingVersion = version;
-        transitiveTask = task;
+        transitiveTasks.put(version, task);
         task.result().whenComplete((result, failure) -> {
             var candidate = result == null ? new Candidate(Set.of(), false)
                     : new Candidate(result.coordinates(), result.branch().complete());
             Platform.runLater(() -> {
-                if (transitiveTask == task) {
-                    stopTransitiveCheck();
+                if (transitiveTasks.remove(version, task)) {
+                    task.close();
                     candidates.put(version, candidate);
-                    checkNextAlternative();
+                    checkAlternatives();
                     scanVulnerabilities();
                     versions.refresh();
                 }
@@ -364,17 +369,9 @@ public final class VersionPaneController {
         return new MessageFormat(messages.getString(key), messages.getLocale()).format(args);
     }
 
-    private void stopTransitiveCheck() {
-        if (transitiveTask != null) {
-            var task = transitiveTask;
-            transitiveTask = null;
-            task.close();
-        }
-        resolvingVersion = null;
-    }
-
     private void resetChecks() {
-        stopTransitiveCheck();
+        transitiveTasks.values().forEach(Subscription::close);
+        transitiveTasks.clear();
         cancelVulnerabilityCheck();
         vulnerabilityChecks.clear();
         directCoordinates = Set.of();

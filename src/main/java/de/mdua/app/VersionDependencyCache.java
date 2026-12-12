@@ -21,19 +21,19 @@ import java.util.stream.Collectors;
 
 /** Shares candidate resolutions within the current analysis, including requests already in progress. */
 public final class VersionDependencyCache {
+    public static final int MAX_CONCURRENT_RESOLUTIONS = 2;
     private static final int CAPACITY = 24;
     private static final int MAX_CACHED_OCCURRENCES = 50_000;
     private final VersionDependencyLookup lookup;
-    private final Executor catalogExecutor;
-    private final Executor selectionExecutor;
-    private final Map<Request, Entry> running = new LinkedHashMap<>();
+    private final Executor executor;
+    private final Map<Request, Entry> requests = new LinkedHashMap<>();
     private final Map<Request, Result> completed = new LinkedHashMap<>(CAPACITY, 0.75f, true);
+    private int activeTasks;
     private int cachedOccurrences;
 
-    public VersionDependencyCache(VersionDependencyLookup lookup, Executor catalogExecutor, Executor selectionExecutor) {
+    public VersionDependencyCache(VersionDependencyLookup lookup, Executor executor) {
         this.lookup = lookup;
-        this.catalogExecutor = catalogExecutor;
-        this.selectionExecutor = selectionExecutor;
+        this.executor = executor;
     }
 
     public synchronized Subscription request(Request request, boolean selected) {
@@ -41,42 +41,68 @@ public final class VersionDependencyCache {
         if (cached != null) {
             return new Subscription(CompletableFuture.completedFuture(cached), () -> {});
         }
-        var active = running.get(request);
-        if (active != null) {
-            return subscribe(request, active);
+        var entry = requests.computeIfAbsent(request, key -> new Entry());
+        entry.subscribers++;
+        if (selected) {
+            entry.selectedSubscribers++;
         }
-        var entry = new Entry();
-        running.put(request, entry);
-        var subscription = subscribe(request, entry);
-        entry.task = new FutureTask<>(() -> {
-            resolve(request, entry);
-            return null;
-        });
-        try {
-            (selected ? selectionExecutor : catalogExecutor).execute(entry.task);
-        } catch (RejectedExecutionException exception) {
-            finish(request, entry, null, exception);
-        }
-        return subscription;
+        dispatch();
+        return new Subscription(entry.result, () -> release(request, entry, selected));
     }
 
     public synchronized void clear() {
-        var entries = List.copyOf(running.values());
-        running.clear();
+        var entries = List.copyOf(requests.values());
+        requests.clear();
         completed.clear();
         cachedOccurrences = 0;
         entries.forEach(Entry::cancel);
     }
 
-    private Subscription subscribe(Request request, Entry entry) {
-        entry.subscribers++;
-        return new Subscription(entry.result, () -> release(request, entry));
-    }
-
-    private synchronized void release(Request request, Entry entry) {
-        if (--entry.subscribers == 0 && running.remove(request, entry)) {
+    private synchronized void release(Request request, Entry entry, boolean selected) {
+        if (selected) {
+            entry.selectedSubscribers--;
+        }
+        if (--entry.subscribers == 0 && requests.remove(request, entry)) {
             entry.cancel();
         }
+    }
+
+    private void dispatch() {
+        while (activeTasks < MAX_CONCURRENT_RESOLUTIONS) {
+            var next = requests.entrySet().stream()
+                    .filter(item -> item.getValue().task == null && item.getValue().selectedSubscribers > 0)
+                    .findFirst().or(() -> requests.entrySet().stream()
+                            .filter(item -> item.getValue().task == null).findFirst());
+            if (next.isEmpty()) {
+                return;
+            }
+            var work = next.orElseThrow();
+            var request = work.getKey();
+            var entry = work.getValue();
+            entry.task = new FutureTask<>(() -> {
+                resolve(request, entry);
+                return null;
+            });
+            activeTasks++;
+            try {
+                executor.execute(() -> {
+                    try {
+                        entry.task.run();
+                    } finally {
+                        taskExited();
+                    }
+                });
+            } catch (RejectedExecutionException exception) {
+                activeTasks--;
+                finish(request, entry, null, exception);
+            }
+        }
+    }
+
+    private synchronized void taskExited() {
+        // A cancelled resolution still occupies a slot until Maven has finished cleaning up.
+        activeTasks--;
+        dispatch();
     }
 
     private void resolve(Request request, Entry entry) {
@@ -96,7 +122,7 @@ public final class VersionDependencyCache {
 
     private void finish(Request request, Entry entry, Result result, Exception failure) {
         synchronized (this) {
-            if (!running.remove(request, entry)) {
+            if (!requests.remove(request, entry)) {
                 return;
             }
             if (result != null && result.branch().complete()) {
@@ -156,9 +182,12 @@ public final class VersionDependencyCache {
         private final CompletableFuture<Result> result = new CompletableFuture<>();
         private FutureTask<Void> task;
         private int subscribers;
+        private int selectedSubscribers;
 
         private void cancel() {
-            task.cancel(true);
+            if (task != null) {
+                task.cancel(true);
+            }
             result.cancel(false);
         }
     }
