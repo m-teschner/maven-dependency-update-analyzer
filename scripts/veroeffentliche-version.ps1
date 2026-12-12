@@ -77,7 +77,8 @@ $tag = "v$version"
 $snapshot = $pomVersion -cne $version
 if (-not $Publish) {
     Write-Output "Vorschau $tag -> $MduaRepository (POM $pomVersion)"
-    if ($snapshot) { Write-Output "-Publish setzt die POM-Version auf $version und pusht Release-Commit und Tag gemeinsam." }
+    Write-Output '-Publish pusht zuerst die vorhandenen Commits des Standardbranches.'
+    if ($snapshot) { Write-Output "Danach setzt das Skript die POM-Version auf $version und pusht Release-Commit und Tag gemeinsam." }
     return
 }
 
@@ -102,16 +103,26 @@ try {
         throw 'Der aktuelle Branch muss der GitHub-Standardbranch sein.'
     }
     $remoteHead = ($remoteCommitLine[0] -split "`t")[0]
-    if ($snapshot -and $head -cne $remoteHead) { throw 'Vor einem Snapshot-Release muss der Standardbranch mit GitHub synchron sein.' }
-    if ($head -cne $remoteHead) { Assert-ReleaseCommit $remoteHead $head $version }
 
     & git show-ref --verify --quiet $tagRef
     $tagStatus = $LASTEXITCODE
     if ($tagStatus -notin @(0, 1)) { throw 'Der lokale Tag konnte nicht geprueft werden.' }
+    $localTagCommit = if ($tagStatus -eq 0) { Invoke-ReleaseCommand 'git' @('rev-parse', '--verify', "${tagRef}^{commit}") }
+
+    if (-not $snapshot -and $localTagCommit -ceq $head -and $head -cne $remoteHead) {
+        # A retry keeps the prepared release commit and its tag in the same push.
+        Assert-ReleaseCommit $remoteHead $head $version
+    } else {
+        Assert-UnchangedCheckout $head $branchRef
+        & git push --no-follow-tags -- $pushUrl "${head}:$branchRef"
+        if ($LASTEXITCODE -ne 0) { throw 'Standardbranch-Push fehlgeschlagen. Release abgebrochen.' }
+        $remoteHead = $head
+    }
+
     $tagObject = $null
     if ($tagStatus -eq 0) {
-        if ($snapshot -or (Invoke-ReleaseCommand 'git' @('rev-parse', '--verify', "${tagRef}^{commit}")) -cne $head) {
-            throw "Der lokale Tag $tag verweist auf einen anderen Release-Stand."
+        if ($snapshot -or $localTagCommit -cne $head) {
+            throw "Der lokale Tag $tag verweist auf einen anderen Release-Stand. Fuer ein neues Release ist eine neue POM-Version erforderlich."
         }
         $tagObject = Invoke-ReleaseCommand 'git' @('rev-parse', '--verify', "${tagRef}^{tag}")
     }
