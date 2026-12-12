@@ -97,7 +97,9 @@ final class MavenTreeCommand {
             }
             temporary = Files.createTempDirectory("mdua-tree-");
             Path tree = temporary.resolve("tree.txt");
-            var trace = before.flatMap(unused -> OfflineTreeTrace.prepare(tree.getParent(), projects.keySet()));
+            boolean aliases = tracingAllowed && invocation.offline() && OfflineTreeTrace.supportsAliases(maven);
+            var trace = before.isPresent() || aliases
+                    ? OfflineTreeTrace.prepare(temporary, projects.keySet(), aliases) : Optional.<OfflineTreeTrace>empty();
             var arguments = arguments(javaExecutable.orElseThrow(), maven, launcher, temporary,
                     tree, pom, invocation, settings, globalSettings, repository);
             trace.ifPresent(observer -> observer.configure(arguments));
@@ -138,7 +140,7 @@ final class MavenTreeCommand {
                     var issue = mavenFailed ? Code.MAVEN_TREE_FAILED
                             : modules.size() != projects.size() ? Code.MAVEN_TREE_INVALID_OUTPUT
                             : warnings.get() ? Code.MAVEN_TREE_WARNINGS : null;
-                    if (issue == null && trace.isPresent() && !cancelled.getAsBoolean()
+                    if (issue == null && trace.isPresent() && before.isPresent() && !cancelled.getAsBoolean()
                             && before.equals(fingerprint.get())) {
                         var observed = trace.orElseThrow().read(cancelled);
                         if (observed.isPresent()) {

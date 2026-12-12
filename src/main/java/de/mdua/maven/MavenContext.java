@@ -147,6 +147,7 @@ final class MavenContext implements AutoCloseable {
         repositorySession.setConfigProperty(ConfigurationProperties.REQUEST_TIMEOUT, 10_000);
         repositorySession.setTransferListener(new TransferCancellation(cancelled, metrics, completed));
         if (repositorySession.isOffline()) {
+            repositorySession.setLocalRepositoryManager(new OfflineRepositoryAliases(repositorySession.getLocalRepositoryManager()));
             // The offline catalogue reads Maven's local copies even for file: remotes.
             repositorySession.setConfigProperty("aether.offline.protocols", "");
             repositorySession.setConfigProperty("aether.offline.hosts", "");

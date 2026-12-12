@@ -69,8 +69,10 @@ final class OfflineTreeInputs {
         var inputs = new OfflineTreeInputs(invocation, projects.keySet(), cancelled);
         try {
             inputs.record(goal);
-            try (var observer = OfflineTreeTrace.spyBytecode()) {
-                inputs.update(observer.readAllBytes());
+            for (Class<?> type : OfflineTreeTrace.extensionClasses(OfflineTreeTrace.supportsAliases(mavenHome))) {
+                try (var observer = OfflineTreeTrace.bytecode(type)) {
+                    inputs.update(observer.readAllBytes());
+                }
             }
             inputs.record(invocation.baseDirectory().toString());
             inputs.list(invocation.activeProfiles().stream());

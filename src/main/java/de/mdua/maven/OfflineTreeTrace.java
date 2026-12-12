@@ -17,16 +17,38 @@ import java.util.jar.JarOutputStream;
 /** Provides the app-owned observer to the isolated Maven process and validates its recorded inputs. */
 record OfflineTreeTrace(Path extension, Path report) {
     static final int MAX_REPORT_BYTES = 2 * 1024 * 1024;
-    private static final String SPY_CLASS = OfflineTreeRepositorySpy.class.getName().replace('.', '/') + ".class";
     private static final String COMPONENT = """
-            <component-set><components><component>
+            <component>
               <role>org.apache.maven.eventspy.EventSpy</role>
               <role-hint>mdua-offline-repository-inputs</role-hint>
               <implementation>de.mdua.maven.OfflineTreeRepositorySpy</implementation>
-            </component></components></component-set>
+            </component>
+            """;
+    private static final String ALIAS_COMPONENT = """
+            <component>
+              <role>org.eclipse.aether.spi.localrepo.LocalRepositoryManagerFactory</role>
+              <role-hint>mdua-offline-aliases</role-hint>
+              <implementation>de.mdua.maven.OfflineRepositoryAliases$Factory</implementation>
+              <requirements>
+                <requirement>
+                  <role>org.eclipse.aether.spi.localrepo.LocalRepositoryManagerFactory</role>
+                  <role-hint>enhanced</role-hint>
+                  <field-name>enhanced</field-name>
+                </requirement>
+              </requirements>
+            </component>
             """;
 
-    static Optional<OfflineTreeTrace> prepare(Path temporary, Iterable<Path> projects) {
+    static boolean supportsAliases(Path mavenHome) {
+        return Files.isRegularFile(mavenHome.resolve("lib/maven-resolver-impl-1.9.27.jar"));
+    }
+
+    static List<Class<?>> extensionClasses(boolean aliases) {
+        return aliases ? List.of(OfflineTreeRepositorySpy.class, OfflineRepositoryAliases.class,
+                OfflineRepositoryAliases.Factory.class) : List.of(OfflineTreeRepositorySpy.class);
+    }
+
+    static Optional<OfflineTreeTrace> prepare(Path temporary, Iterable<Path> projects, boolean aliases) {
         Path extension = temporary.resolve("inputs.jar");
         Path report = temporary.resolve("inputs.properties");
         try {
@@ -39,13 +61,18 @@ record OfflineTreeTrace(Path extension, Path report) {
                 directories.add(path);
             }
             Files.write(temporary.resolve("modules.txt"), directories);
-            try (var source = spyBytecode();
-                    var jar = new JarOutputStream(Files.newOutputStream(extension))) {
-                jar.putNextEntry(new JarEntry(SPY_CLASS));
-                source.transferTo(jar);
-                jar.closeEntry();
+            try (var jar = new JarOutputStream(Files.newOutputStream(extension))) {
+                for (Class<?> type : extensionClasses(aliases)) {
+                    jar.putNextEntry(new JarEntry(classEntry(type)));
+                    try (var source = bytecode(type)) {
+                        source.transferTo(jar);
+                    }
+                    jar.closeEntry();
+                }
                 jar.putNextEntry(new JarEntry("META-INF/plexus/components.xml"));
-                jar.write(COMPONENT.getBytes(StandardCharsets.UTF_8));
+                String components = "<component-set><components>" + COMPONENT
+                        + (aliases ? ALIAS_COMPONENT : "") + "</components></component-set>";
+                jar.write(components.getBytes(StandardCharsets.UTF_8));
             }
             return Optional.of(new OfflineTreeTrace(extension, report));
         } catch (IOException exception) {
@@ -53,12 +80,16 @@ record OfflineTreeTrace(Path extension, Path report) {
         }
     }
 
-    static InputStream spyBytecode() throws IOException {
-        var source = OfflineTreeRepositorySpy.class.getResourceAsStream("/" + SPY_CLASS);
+    static InputStream bytecode(Class<?> type) throws IOException {
+        var source = type.getResourceAsStream("/" + classEntry(type));
         if (source == null) {
             throw new IOException("Repository observer unavailable");
         }
         return source;
+    }
+
+    private static String classEntry(Class<?> type) {
+        return type.getName().replace('.', '/') + ".class";
     }
 
     void configure(List<String> arguments) {

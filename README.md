@@ -78,6 +78,8 @@ Ein gewählter Ordner hat Vorrang. Danach gelten die JVM-Eigenschaft `maven.repo
 
 Ein projektseitiges `-Dmaven.repo.local` in `.mvn/maven.config` wird als nicht unterstützte Option gemeldet. Der gewünschte Ordner kann dafür im Maven-Kontext explizit gewählt werden. Für Offline-Läufe müssen die benötigten POMs und Metadaten bereits im Cache vorhanden sein. Maven kann fehlende Dateien im Online-Modus nachladen.
 
+Offline kann das mitgelieferte Maven auch vorhandene Releases verwenden, die Maven Resolver 2 mit seiner URL-gebundenen Repository-ID gespeichert hat. Dafür müssen Repository-ID und URL mit dem wirksamen Maven-Kontext übereinstimmen.
+
 ## Optionales Windows-Paket lokal bauen
 
 In einer Windows-x64-Umgebung mit JDK 25 und Maven 3.9.15 aus dem Projektverzeichnis ausführen.
