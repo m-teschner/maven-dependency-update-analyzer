@@ -1,0 +1,26 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>de.mdua.fixture</groupId>
+    <artifactId>app</artifactId>
+    <version>1.0</version>
+    <properties>
+        <a.version>2.0</a.version>
+    </properties>
+    <dependencies>
+        <dependency>
+            <groupId>de.mdua.fixture</groupId>
+            <artifactId>a</artifactId>
+            <version>${a.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>de.mdua.fixture</groupId>
+            <artifactId>b</artifactId>
+            <version>1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>de.mdua.fixture</groupId>
+            <artifactId>c</artifactId>
+            <version>1.0</version>
+        </dependency>
+    </dependencies>
+</project>
