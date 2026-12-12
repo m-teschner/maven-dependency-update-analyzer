@@ -49,6 +49,7 @@ public final class OsvScanner implements VulnerabilityLookup {
     private final Download download;
     private final Path export;
     private final Clock clock;
+    private final Object refreshLock = new Object();
     private LocalDate lastAttempt;
     private IndexedExport indexed;
 
@@ -63,7 +64,13 @@ public final class OsvScanner implements VulnerabilityLookup {
     }
 
     /** Called by the background scheduler. The ZIP timestamp records the last successful download. */
-    public synchronized boolean refresh() throws InterruptedException {
+    public boolean refresh() throws InterruptedException {
+        synchronized (refreshLock) {
+            return refreshExport();
+        }
+    }
+
+    private boolean refreshExport() throws InterruptedException {
         var today = LocalDate.now(clock);
         if (today.equals(lastAttempt)) {
             return false;
@@ -85,13 +92,7 @@ public final class OsvScanner implements VulnerabilityLookup {
                 Files.write(temporary, download.get());
                 var index = readIndex(temporary, true);
                 Files.setLastModifiedTime(temporary, FileTime.from(clock.instant()));
-                var stamp = stamp(temporary);
-                try {
-                    Files.move(temporary, export, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException exception) {
-                    Files.move(temporary, export, StandardCopyOption.REPLACE_EXISTING);
-                }
-                indexed = new IndexedExport(stamp, index);
+                publishExport(temporary, new IndexedExport(stamp(temporary), index));
                 return true;
             } finally {
                 Files.deleteIfExists(temporary);
@@ -100,6 +101,15 @@ public final class OsvScanner implements VulnerabilityLookup {
             LOG.warn("OSV Maven ZIP refresh failed ({})", exception.getClass().getSimpleName());
             return false;
         }
+    }
+
+    private synchronized void publishExport(Path temporary, IndexedExport replacement) throws IOException {
+        try {
+            Files.move(temporary, export, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException exception) {
+            Files.move(temporary, export, StandardCopyOption.REPLACE_EXISTING);
+        }
+        indexed = replacement;
     }
 
     private static byte[] fetch(HttpClient http) throws IOException, InterruptedException {

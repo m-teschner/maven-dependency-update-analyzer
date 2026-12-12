@@ -20,6 +20,9 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -71,6 +74,49 @@ class OsvScannerTest {
         clock.now = NOW.plus(Duration.ofDays(1));
         assertTrue(restarted.refresh());
         assertEquals(2, downloads.get());
+    }
+
+    @Test
+    void scansUseThePreviousIndexWhileTheDailyUpdateIsRunning() throws Exception {
+        var clock = new TestClock();
+        var downloadStarted = new CountDownLatch(1);
+        var allowDownload = new CountDownLatch(1);
+        var scanner = scanner(() -> {
+            if (clock.instant().equals(NOW)) {
+                return export();
+            }
+            downloadStarted.countDown();
+            allowDownload.await();
+            return export(ADVISORY.formatted(GHSA, CVE).replace("fixture:one", "fixture:two")
+                    .replace("\"fixed\":\"3\"", "\"fixed\":\"4\""));
+        }, clock);
+        assertTrue(scanner.refresh());
+        var coordinates = List.of(ONE, TWO);
+        var previous = scanner.scan(coordinates);
+        clock.now = NOW.plus(Duration.ofDays(1));
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var update = executor.submit(scanner::refresh);
+            try {
+                assertTrue(downloadStarted.await(5, TimeUnit.SECONDS));
+                var scan = executor.submit(() -> scanner.scan(coordinates));
+                var duringUpdate = scan.get(5, TimeUnit.SECONDS);
+                assertEquals(OsvScanner.State.CACHED, duringUpdate.get(ONE).state());
+                assertEquals(Optional.of(NOW), duringUpdate.get(ONE).checkedAt());
+                assertSame(previous.get(ONE).advisories().getFirst(),
+                        duringUpdate.get(ONE).advisories().getFirst());
+                assertFalse(duringUpdate.get(TWO).hasCve());
+            } finally {
+                allowDownload.countDown();
+            }
+            assertTrue(update.get(5, TimeUnit.SECONDS));
+        }
+
+        var updated = scanner.scan(coordinates);
+        assertFalse(updated.get(ONE).hasCve());
+        assertTrue(updated.get(TWO).hasCve());
+        assertEquals(OsvScanner.State.LOCAL, updated.get(TWO).state());
+        assertEquals(Optional.of(clock.now), updated.get(TWO).checkedAt());
     }
 
     @Test
