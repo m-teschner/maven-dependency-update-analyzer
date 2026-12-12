@@ -83,9 +83,6 @@ func (i installation) run(command, version string, noShortcut bool) error {
 			if _, err := r.getAsset("mdua-" + candidate + "-app.zip"); err != nil {
 				return err
 			}
-			if _, err := r.getAsset("mdua-deps-" + platform + ".zip"); err != nil {
-				return err
-			}
 			fmt.Println(candidate)
 		default:
 			fmt.Println("current")

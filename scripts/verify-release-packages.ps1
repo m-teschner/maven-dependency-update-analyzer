@@ -13,13 +13,12 @@ $files = @(Get-MduaReleaseFiles $PlatformAssets $platform $Version)
 $shared = @(Get-MduaReleaseFiles $LinuxAssets 'linux-x64' $Version)
 $setup = ($files | Where-Object Name -CEQ "mdua-setup-$platform.zip").Path
 $app = ($shared | Where-Object Name -CEQ "mdua-$Version-app.zip").Path
-$deps = ($files | Where-Object Name -CEQ "mdua-deps-$platform.zip").Path
 
 $directory = [IO.Directory]::CreateTempSubdirectory('mdua-verify-').FullName
 try {
     Expand-Archive -LiteralPath $setup -DestinationPath $directory
     $launcher = Join-Path $directory $(if ($IsWindows) { 'mdua.exe' } else { 'mdua' })
-    $smokeArguments = @('smoke', '-version', $Version, '-app', $app, '-deps', $deps)
+    $smokeArguments = @('smoke', '-version', $Version, '-app', $app)
     if ($IsWindows) {
         Invoke-ReleaseCommand $launcher $smokeArguments
     } else {

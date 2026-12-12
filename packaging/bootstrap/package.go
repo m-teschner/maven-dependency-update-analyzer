@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -30,59 +31,17 @@ func buildPackages(args []string) error {
 	if options.NArg() != 0 || !versionPattern.MatchString(*version) || *image == "" || *output == "" || *goLicense == "" {
 		return fmt.Errorf("version, image, output and Go license are required")
 	}
-	if err := validateLayout(*image); err != nil {
+	if _, err := readDependencyPlan(*image); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(*output, 0755); err != nil {
 		return err
 	}
-	var app, dependencies []archiveSource
-	if err := filepath.WalkDir(*image, func(filename string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		relative, err := filepath.Rel(*image, filename)
-		if err != nil {
-			return err
-		}
-		name := filepath.ToSlash(relative)
-		if !validArchivePath(name) {
-			return fmt.Errorf("unsupported archive name: %s", name)
-		}
-		// jlink can deduplicate license notices with internal symlinks.
-		resolved, err := filepath.EvalSymlinks(filename)
-		if err != nil {
-			return err
-		}
-		resolvedRelative, err := filepath.Rel(*image, resolved)
-		if err != nil || !filepath.IsLocal(resolvedRelative) {
-			return fmt.Errorf("source link leaves image: %s", filename)
-		}
-		info, err := os.Stat(resolved)
-		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("unsupported source file: %s", filename)
-		}
-		mode := fs.FileMode(0644)
-		if strings.HasPrefix(name, "runtime/bin/") || strings.HasPrefix(name, "maven/bin/mvn") || info.Mode().Perm()&0111 != 0 {
-			mode = 0755
-		}
-		source := archiveSource{name, resolved, mode}
-		switch {
-		case inComponent(name, "app"):
-			app = append(app, source)
-		case inComponent(name, "deps"):
-			dependencies = append(dependencies, source)
-		default:
-			return fmt.Errorf("unexpected package component: %s", name)
-		}
-		return nil
-	}); err != nil {
-		return err
+	var app []archiveSource
+	for _, name := range []string{"app/analyzer.jar", "app/LICENSE", "app/THIRD_PARTY.md", dependencyPlanPath} {
+		app = append(app, archiveSource{name, filepath.Join(*image, filepath.FromSlash(name)), 0644})
 	}
 	if err := componentZip(filepath.Join(*output, "mdua-"+*version+"-app.zip"), "app", *version, app); err != nil {
-		return err
-	}
-	if err := componentZip(filepath.Join(*output, "mdua-deps-"+platform+".zip"), "deps", platform, dependencies); err != nil {
 		return err
 	}
 	return setupZip(filepath.Join(*output, "mdua-setup-"+platform+".zip"), filepath.Join(*image, "app", "LICENSE"), *goLicense)
@@ -160,12 +119,12 @@ func smokePackages(args []string) error {
 	options := flag.NewFlagSet("smoke", flag.ContinueOnError)
 	version := options.String("version", "", "application version")
 	app := options.String("app", "", "application archive")
-	dependencies := options.String("deps", "", "dependency archive")
+	dependencies := options.String("deps", "", "legacy dependency archive")
 	if err := options.Parse(args); err != nil {
 		return err
 	}
-	if options.NArg() != 0 || !versionPattern.MatchString(*version) || *app == "" || *dependencies == "" {
-		return fmt.Errorf("version, app and deps are required")
+	if options.NArg() != 0 || !versionPattern.MatchString(*version) || *app == "" {
+		return fmt.Errorf("version and app are required")
 	}
 	directory, err := os.MkdirTemp("", "mdua-package-smoke-")
 	if err != nil {
@@ -175,13 +134,10 @@ func smokePackages(args []string) error {
 	if err := unpack(*app, directory, "app", *version); err != nil {
 		return err
 	}
-	if err := unpack(*dependencies, directory, "deps", platform); err != nil {
+	i := installation{root: directory, api: publicGitHub()}
+	if err := i.prepareRuntime(context.Background(), directory, *dependencies); err != nil {
 		return err
 	}
-	if err := validateLayout(directory); err != nil {
-		return err
-	}
-	i := installation{root: directory}
 	command := i.javaCommand(directory, directory, *version, "", true)
 	java := filepath.Join(directory, "runtime", "bin", executable("java"))
 	command.Path, command.Args[0] = java, java

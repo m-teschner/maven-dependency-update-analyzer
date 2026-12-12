@@ -27,8 +27,10 @@ if ($releaseVersion -cnotmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$'
 
 $javaVersion = (Get-Content -LiteralPath (Join-Path $root '.java-version') -Raw).Trim()
 . (Join-Path $PSScriptRoot 'release-jdk.ps1')
-$jlinkName = if ($IsWindows) { 'jlink.exe' } else { 'jlink' }
-$jlink = Get-ReleaseJlink -JavaHome $env:JAVA_HOME -ExpectedVersion $javaVersion -JlinkName $jlinkName
+$javacName = if ($IsWindows) { 'javac.exe' } else { 'javac' }
+Assert-ReleaseJdk $env:JAVA_HOME $javaVersion $javacName
+$runtime = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'java-runtime.json') -Raw | ConvertFrom-Json -AsHashtable
+if ($runtime.version -cne $javaVersion) { throw 'The Temurin download pins must match .java-version.' }
 
 $mavenVersion = [string] $pom.project.properties.'maven.version'
 $archiveName = "apache-maven-$mavenVersion-bin.zip"
@@ -62,23 +64,42 @@ try {
     $maven = Join-Path $mavenTools "apache-maven-$mavenVersion"
     $mvn = Join-Path $maven "bin/$mvnName"
     if ($IsLinux) { Invoke-Checked 'chmod' @('+x', $mvn) }
-    $mvnArguments = @('-B', '-ntp', '-Prelease-package')
+    $mvnArguments = @('-B', '-ntp')
     if ($MavenRepository) { $mvnArguments += "-Dmaven.repo.local=$([IO.Path]::GetFullPath($MavenRepository))" }
     Invoke-Checked $mvn ($mvnArguments + @('clean', 'verify'))
 
-    $runtime = Join-Path $image 'runtime'
-    Invoke-Checked $jlink @(
-        '--add-modules', 'java.se,jdk.crypto.ec,jdk.unsupported,jdk.zipfs,jdk.localedata',
-        '--strip-debug', '--no-man-pages', '--no-header-files', '--output', $runtime
-    )
     $app = New-Item -ItemType Directory -Path (Join-Path $image 'app')
-    $licenses = New-Item -ItemType Directory -Path (Join-Path $image 'licenses')
     Copy-Item -LiteralPath (Join-Path $target "$($pom.project.artifactId)-$version.jar") `
         -Destination (Join-Path $app.FullName 'analyzer.jar')
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $app.FullName
-    Move-Item -LiteralPath (Join-Path $image 'DEPENDENCIES.txt') -Destination $licenses.FullName
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD_PARTY.md') -Destination $licenses.FullName
-    Copy-Item -LiteralPath $maven -Destination (Join-Path $image 'maven') -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD_PARTY.md') -Destination $app.FullName
+    $libraries = [ordered] @{}
+    foreach ($platform in @('linux-x64', 'windows-x64')) {
+        $classifier = if ($platform -eq 'linux-x64') { 'linux' } else { 'win' }
+        $repositoryLayout = Join-Path $scratch $platform
+        Invoke-Checked $mvn ($mvnArguments + @('org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies',
+            '-DincludeScope=runtime', '-DincludeTypes=jar', '-Dmdep.useRepositoryLayout=true',
+            "-DoutputDirectory=$repositoryLayout", "-Djavafx.platform=$classifier"))
+        $libraries[$platform] = @(Get-ChildItem -LiteralPath $repositoryLayout -Filter '*.jar' -File -Recurse | Sort-Object Name | ForEach-Object {
+            @{
+                path = [IO.Path]::GetRelativePath($repositoryLayout, $_.FullName).Replace('\', '/')
+                size = $_.Length
+                digest = 'sha256:' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        })
+        if (@($libraries[$platform] | Where-Object path -Like "*/javafx-graphics-*-$classifier.jar").Count -ne 1) {
+            throw "The Maven dependency graph is missing JavaFX for $platform."
+        }
+    }
+    @{
+        java = $runtime.java
+        maven = @{
+            url = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$mavenVersion/$archiveName"
+            size = (Get-Item -LiteralPath $MavenArchive).Length
+            digest = 'sha256:' + (Get-FileHash -LiteralPath $MavenArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        libraries = $libraries
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $app.FullName 'runtime-downloads.json') -Encoding utf8
 
     $env:CGO_ENABLED = '0'
     Push-Location -LiteralPath (Join-Path $PSScriptRoot 'bootstrap')

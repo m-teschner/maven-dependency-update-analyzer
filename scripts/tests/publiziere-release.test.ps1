@@ -63,7 +63,7 @@ function gh {
         return
     }
     if ($command -ceq "api --method PATCH $releaseApi -f tag_name=$tag -F draft=false -f make_latest=true" -and
-        $remote.Assets.Count -eq 5 -and -not $remote.Published) {
+        $remote.Assets.Count -eq 3 -and -not $remote.Published) {
         $remote.Publishes++
         $remote.Published = $true
         return (Get-TestRelease) | ConvertTo-Json -Compress -Depth 4
@@ -73,7 +73,7 @@ function gh {
 
 function New-TestAssets([string] $Platform) {
     $directory = (New-Item -ItemType Directory -Path (Join-Path $fixture $Platform)).FullName
-    $checksums = foreach ($name in @("mdua-$version-app.zip", "mdua-deps-$Platform.zip", "mdua-setup-$Platform.zip")) {
+    $checksums = foreach ($name in @("mdua-$version-app.zip", "mdua-setup-$Platform.zip")) {
         $path = Join-Path $directory $name
         Set-Content -LiteralPath $path -Value "$Platform/$name"
         $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()

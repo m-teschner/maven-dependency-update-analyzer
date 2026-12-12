@@ -176,9 +176,16 @@ func (i installation) prepare(ctx context.Context, r release) error {
 	if err != nil {
 		return err
 	}
-	deps, err := r.getAsset("mdua-deps-" + platform + ".zip")
-	if err != nil {
-		return err
+	depsName := "mdua-deps-" + platform + ".zip"
+	var deps asset
+	for _, candidate := range r.Assets {
+		if candidate.Name == depsName {
+			deps, err = r.getAsset(depsName)
+			if err != nil {
+				return err
+			}
+			break
+		}
 	}
 	versions, err := i.dir("versions")
 	if err != nil {
@@ -191,7 +198,10 @@ func (i installation) prepare(ctx context.Context, r release) error {
 			}
 		}
 	}
-	identity := version + "\n" + app.Digest + "\n" + deps.Digest + "\n"
+	identity := version + "\n" + app.Digest + "\n"
+	if deps.Name != "" {
+		identity += deps.Digest + "\n"
+	}
 	destination := filepath.Join(versions, version)
 	if marker, err := readSmall(filepath.Join(destination, ".verified"), 512); err == nil && marker == identity {
 		_, err = i.installed(version)
@@ -204,9 +214,12 @@ func (i installation) prepare(ctx context.Context, r release) error {
 	if err != nil {
 		return err
 	}
-	depsFile, err := i.download(ctx, deps)
-	if err != nil {
-		return err
+	var depsFile string
+	if deps.Name != "" {
+		depsFile, err = i.download(ctx, deps)
+		if err != nil {
+			return err
+		}
 	}
 	staging, err := os.MkdirTemp(versions, ".installing-")
 	if err != nil {
@@ -216,10 +229,7 @@ func (i installation) prepare(ctx context.Context, r release) error {
 	if err := unpack(appFile, staging, "app", version); err != nil {
 		return err
 	}
-	if err := unpack(depsFile, staging, "deps", platform); err != nil {
-		return err
-	}
-	if err := validateLayout(staging); err != nil {
+	if err := i.prepareRuntime(ctx, staging, depsFile); err != nil {
 		return err
 	}
 	if err := writeText(filepath.Join(staging, ".verified"), identity); err != nil {

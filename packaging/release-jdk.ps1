@@ -1,4 +1,4 @@
-function Get-ReleaseJlink([string] $JavaHome, [string] $ExpectedVersion, [string] $JlinkName) {
+function Assert-ReleaseJdk([string] $JavaHome, [string] $ExpectedVersion, [string] $JavacName) {
     if ($ExpectedVersion -cnotmatch '^25\.\d+\.\d+(?:\.\d+)?\+\d+$') {
         throw "Expected an exact Java 25 release and build number in .java-version, found '$ExpectedVersion'."
     }
@@ -23,10 +23,9 @@ function Get-ReleaseJlink([string] $JavaHome, [string] $ExpectedVersion, [string
         throw "Expected Temurin $ExpectedVersion x64 in JAVA_HOME '$JavaHome'. Found JAVA_VERSION='$($metadata.JAVA_VERSION)', JAVA_RUNTIME_VERSION='$($metadata.JAVA_RUNTIME_VERSION)', IMPLEMENTOR='$($metadata.IMPLEMENTOR)', OS_ARCH='$($metadata.OS_ARCH)'."
     }
 
-    $jlink = Join-Path $JavaHome "bin/$JlinkName"
-    if (-not (Test-Path -LiteralPath $jlink -PathType Leaf)) {
-        throw "JAVA_HOME '$JavaHome' has no '$JlinkName' tool. Expected a Temurin $ExpectedVersion x64 JDK."
+    $javac = Join-Path $JavaHome "bin/$JavacName"
+    if (-not (Test-Path -LiteralPath $javac -PathType Leaf)) {
+        throw "JAVA_HOME '$JavaHome' has no '$JavacName' tool. Expected a Temurin $ExpectedVersion x64 JDK."
     }
     Write-Host "Using Temurin $($metadata.JAVA_RUNTIME_VERSION) ($($metadata.OS_ARCH)) from JAVA_HOME '$JavaHome'."
-    return $jlink
 }

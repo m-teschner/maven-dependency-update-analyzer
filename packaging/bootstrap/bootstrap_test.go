@@ -166,3 +166,18 @@ func TestArchiveTraversalIsRejected(t *testing.T) {
 		t.Fatal("archive traversal entry was accepted")
 	}
 }
+
+func TestDistributionArchiveCannotEscapeDestination(t *testing.T) {
+	root := t.TempDir()
+	archive := filepath.Join(root, "distribution.zip")
+	err := writeZip(archive, func(writer *zip.Writer) error {
+		_, err := zipFile(writer, "distribution/../escape", 0644, strings.NewReader("x"))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := expandDistribution(archive, filepath.Join(root, "runtime"), false); err == nil {
+		t.Fatal("distribution traversal entry was accepted")
+	}
+}
