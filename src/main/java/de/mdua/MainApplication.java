@@ -26,7 +26,8 @@ import java.util.Optional;
 import java.util.ResourceBundle;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import javafx.application.Application;
@@ -50,8 +51,10 @@ public final class MainApplication extends Application {
     private final ExecutorService catalogDependencyExecutor = dependencyExecutor("catalog-dependency-trees");
     private final ExecutorService selectedDependencyExecutor = dependencyExecutor("selected-dependency-tree");
     private final HttpClient centralHttp = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    private final ScheduledThreadPoolExecutor vulnerabilityExecutor = new ScheduledThreadPoolExecutor(1,
+    private final ExecutorService vulnerabilityExecutor = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("osv-vulnerabilities").factory());
+    private final ScheduledExecutorService osvRefreshExecutor = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("osv-refresh").factory());
     private final HttpClient osvHttp = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ProjectFolderHistory projectHistory = new ProjectFolderHistory(
             Path.of(System.getProperty("user.home"), ".mdua", "project-folders.properties"));
@@ -114,7 +117,7 @@ public final class MainApplication extends Application {
             programUpdates.afterShow(Platform::exit);
             return;
         }
-        programUpdates.afterShow(() -> vulnerabilityExecutor.scheduleWithFixedDelay(new Runnable() {
+        programUpdates.afterShow(() -> osvRefreshExecutor.scheduleWithFixedDelay(new Runnable() {
             private LocalDate lastDate = LocalDate.now(clock);
 
             @Override
@@ -134,6 +137,7 @@ public final class MainApplication extends Application {
 
     @Override
     public void stop() {
+        osvRefreshExecutor.shutdownNow();
         if (programUpdates != null) {
             programUpdates.close();
         }
