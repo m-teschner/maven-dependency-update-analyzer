@@ -82,6 +82,7 @@ public final class MainController {
     private Task<?> runningTask;
     private Task<CheckedCatalog> catalogTask;
     private AnalysisView currentView;
+    private FilteredDependencies displayedDependencies;
     private boolean snapshotStale;
     private boolean rebuilding;
     private SelectionKey savedVersion;
@@ -383,6 +384,7 @@ public final class MainController {
 
     private void clearProject() {
         currentView = null;
+        displayedDependencies = null;
         updateStatuses.clear();
         dependencies.setRoot(new TreeItem<>());
         resetFilters(List.of());
@@ -418,6 +420,7 @@ public final class MainController {
             dependencies.getSelectionModel().clearSelection();
             updateStatuses.clear();
             currentView = result;
+            displayedDependencies = null;
             snapshotStale = false;
             snapshotNotice.setVisible(false);
             snapshotNotice.setManaged(false);
@@ -660,19 +663,22 @@ public final class MainController {
         if (currentView == null || rebuilding) {
             return;
         }
-        var oldItem = dependencies.getSelectionModel().getSelectedItem();
-        var selected = oldItem == null ? null : oldItem.getValue();
         String query = search.getText().strip().toLowerCase(Locale.ROOT);
         var rows = currentView.dependencies().stream()
                 .filter(row -> matchesFilter(moduleFilter, row.module()))
                 .filter(row -> matchesFilter(scopeFilter, row.declaration().scope()))
                 .filter(row -> row.searchText().contains(query)).toList();
+        var filtered = new FilteredDependencies(rows, groupArtifacts.isSelected());
+        if (filtered.equals(displayedDependencies)) {
+            return;
+        }
+        var selected = selectedRow();
         rebuilding = true;
         try {
             var root = new TreeItem<DependencyRow>();
             root.setExpanded(true);
             TreeItem<DependencyRow> restore = null;
-            if (groupArtifacts.isSelected()) {
+            if (filtered.grouped()) {
                 var groups = rows.stream().collect(Collectors.groupingBy(row -> row.declaration().artifactKey(),
                         LinkedHashMap::new, Collectors.toList()));
                 for (var group : groups.values()) {
@@ -703,6 +709,7 @@ public final class MainController {
             } else {
                 dependencies.getSelectionModel().select(restore);
             }
+            displayedDependencies = filtered;
         } finally {
             rebuilding = false;
         }
@@ -837,6 +844,9 @@ public final class MainController {
         public String toString() {
             return summary;
         }
+    }
+
+    private record FilteredDependencies(List<DependencyRow> rows, boolean grouped) {
     }
 
     private record AnalysisView(

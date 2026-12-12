@@ -2,7 +2,9 @@ package de.mdua.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.mdua.MainApplication;
@@ -356,6 +358,11 @@ class MainControllerFxTest {
                 assertEquals(1, table.getRoot().getChildren().size());
                 assertBackground(table, ".tree-table-row-cell", 0, "#ffe0b5");
                 table.getSelectionModel().select(0);
+                var matchingRoot = table.getRoot();
+                var matchingItem = table.getSelectionModel().getSelectedItem();
+                search.setText("artifact-1198 jar");
+                assertSame(matchingRoot, table.getRoot());
+                assertSame(matchingItem, table.getSelectionModel().getSelectedItem());
                 assertEquals("Neuere Versionen", table.getColumns().getLast().getText());
                 assertBackground(versions, ".table-row-cell", versionIndex(versions, "1"), "#ffe0b5");
                 assertTrue(((RadioButton) scene.lookup("#outgoingReferences")).isSelected());
@@ -461,10 +468,25 @@ class MainControllerFxTest {
             });
             await(() -> "Nein".equals(table.getColumns().getLast().getCellData(0)));
             fx(() -> {
-                ((CheckBox) scene.lookup("#groupArtifacts")).fire();
-                assertEquals(1, table.getRoot().getChildren().getFirst().getChildren().size());
-                ((CheckBox) scene.lookup("#groupArtifacts")).fire();
-                ((TextField) scene.lookup("#search")).setText("artifact-1197");
+                var grouping = (CheckBox) scene.lookup("#groupArtifacts");
+                var search = (TextField) scene.lookup("#search");
+                var ungroupedRoot = table.getRoot();
+                grouping.fire();
+                var groupedRoot = table.getRoot();
+                assertNotSame(ungroupedRoot, groupedRoot);
+                var group = groupedRoot.getChildren().getFirst();
+                assertEquals(1, group.getChildren().size());
+                group.setExpanded(true);
+                table.getSelectionModel().select(0);
+                search.setText("artifact-1196 jar");
+                assertSame(groupedRoot, table.getRoot());
+                assertSame(group, table.getSelectionModel().getSelectedItem());
+                assertTrue(group.isExpanded());
+                grouping.fire();
+                assertNotSame(groupedRoot, table.getRoot());
+                var previousRoot = table.getRoot();
+                search.setText("artifact-1197");
+                assertNotSame(previousRoot, table.getRoot());
                 table.getSelectionModel().select(0);
                 return null;
             });
@@ -479,17 +501,18 @@ class MainControllerFxTest {
                 return null;
             });
             await(() -> "4".equals(versions.getColumns().getFirst().getCellData(2)));
-            fx(() -> {
+            var beforeReanalysis = fx(() -> {
                 assertEquals(1, invocations.get());
                 ((Button) scene.lookup("#scanButton")).fire();
                 assertEquals("1", versions.getColumns().getFirst().getCellData(0));
                 assertUnmarked(versions, ".table-row-cell", 0);
-                return null;
+                return table.getRoot();
             });
             await(() -> "5".equals(versions.getColumns().getFirst().getCellData(2)));
             await(() -> ((Label) scene.lookup("#catalogCveStatus")).getText()
                     .equals("Eigene CVEs · 3 mit heutigem OSV-Stand geprüft"));
             fx(() -> {
+                assertNotSame(beforeReanalysis, table.getRoot());
                 assertUnmarked(versions, ".table-row-cell", versionIndex(versions, "5"));
                 return null;
             });
