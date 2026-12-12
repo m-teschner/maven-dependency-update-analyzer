@@ -118,9 +118,10 @@ public final class MavenVersionPlanner implements VersionEditWorkflow, VersionDe
         var inputs = readInputs(root, original, encodings, watched, cancelled);
         var profiles = activeEditProfiles(root, original, inputs, library);
         Path scratch = Files.createTempDirectory("mdua-version-plan-");
-        Path work = scratch.resolve(root.getRoot().relativize(root));
-        var workspace = new ModelWorkspace(work, run, invocation, installation, encodings);
         try {
+            scratch = scratch.toRealPath();
+            Path work = scratch.resolve(root.getRoot().relativize(root));
+            var workspace = new ModelWorkspace(work, run, invocation, installation, encodings);
             copyExternalRelativeParents(root, scratch, original, watched);
             var baseline = copyAndRead(workspace, inputs);
             verify(original, baseline, library, Map.of(), true);

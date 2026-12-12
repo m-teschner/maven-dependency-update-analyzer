@@ -328,7 +328,7 @@ class MavenVersionPlannerTest {
                     <groupId>fixture</groupId><artifactId>library</artifactId><version>2.0</version>
                   </dependency></dependencies></dependencyManagement>
                 </project>
-                """);
+                """).toRealPath();
         pom("pom.xml", """
                 <parent><groupId>fixture</groupId><artifactId>external</artifactId><version>1</version></parent>
                 <artifactId>app</artifactId>

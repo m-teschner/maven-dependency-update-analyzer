@@ -38,7 +38,7 @@ if ($expected.Count -ne 2 -or $expected[0] -cnotmatch '^[a-f0-9]{128}$' -or $exp
     throw 'The Maven version and pinned distribution checksum disagree.'
 }
 
-$goCommand = (Get-Command $Go -CommandType Application).Source
+$goCommand = (Get-Command $Go -CommandType Application | Select-Object -First 1).Source
 $scratch = [IO.Directory]::CreateTempSubdirectory('mdua-build-').FullName
 $mvnName = if ($IsWindows) { 'mvn.cmd' } else { 'mvn' }
 $bootstrapName = if ($IsWindows) { 'mdua.exe' } else { 'mdua' }

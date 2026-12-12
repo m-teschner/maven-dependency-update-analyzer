@@ -82,11 +82,11 @@ jobs:
         with:
           pattern: release-*
           path: artifacts
-      - name: GTK und virtuellen Bildschirm bereitstellen
+      - name: JavaFX-Systembibliotheken und virtuellen Bildschirm bereitstellen
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-0t64 xauth xvfb
+          sudo apt-get install -y --no-install-recommends libgtk-3-0t64 libxtst6 xauth xvfb
       - name: Gemeinsames Anwendungs-JAR mit nativer Laufzeit prüfen
         shell: pwsh
         env:
