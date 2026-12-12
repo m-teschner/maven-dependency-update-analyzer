@@ -7,6 +7,7 @@ import de.mdua.domain.ProjectPom;
 import de.mdua.graph.ReferenceGraph;
 import de.mdua.graph.ResolutionAnalysis;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -23,7 +24,8 @@ public record AnalysisSnapshot(
         ResolutionAnalysis resolution,
         Map<ArtifactKey, Set<String>> observedVersions,
         boolean offline,
-        Map<SelectedDependencies.Coordinate, List<SelectedDependencies.Use>> selectedDependencies) {
+        Map<SelectedDependencies.Coordinate, List<SelectedDependencies.Use>> selectedDependencies,
+        Optional<Instant> referencesCachedAt) {
     public AnalysisSnapshot {
         projects = List.copyOf(projects);
         issues = List.copyOf(issues);

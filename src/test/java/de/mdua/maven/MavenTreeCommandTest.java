@@ -52,6 +52,25 @@ class MavenTreeCommandTest {
     }
 
     @Test
+    void forcesMavenRefreshOnlineAndOfflineModeOffline() {
+        var online = MavenInvocation.read(temporary,
+                new AnalysisOptions(Optional.empty(), List.of(), List.of(), false, true));
+        var repository = temporary.resolve("repository");
+        var pom = temporary.resolve("pom.xml");
+        var java = temporary.resolve("java");
+        var launcher = temporary.resolve("launcher.jar");
+        var output = temporary.resolve("tree.txt");
+        var onlineArgs = MavenTreeCommand.arguments(java, temporary, launcher, temporary, output, pom, online,
+                Optional.empty(), Optional.empty(), repository);
+        assertTrue(onlineArgs.contains("-U"));
+        assertFalse(onlineArgs.contains("-o"));
+        var offlineArgs = MavenTreeCommand.arguments(java, temporary, launcher, temporary, output, pom,
+                online.withOffline(true), Optional.empty(), Optional.empty(), repository);
+        assertTrue(offlineArgs.contains("-o"));
+        assertFalse(offlineArgs.contains("-U"));
+    }
+
+    @Test
     void reportsReactorModulesOutsideTheEnteredDirectory() throws Exception {
         var workspace = Files.createDirectory(temporary.resolve("workspace"));
         var external = Files.createDirectory(temporary.resolve("external"));
@@ -101,7 +120,8 @@ class MavenTreeCommandTest {
         var workspace = Files.createDirectory(temporary.resolve("project with spaces"));
         var conflict = copyPom(fixture, workspace, "conflict");
         var managed = copyPom(fixture, workspace, "managed");
-        var app = new ProjectAnalysisService(new MavenProjectModels(Optional.of(settings), Optional.of(settings)));
+        var cachePath = temporary.resolve("offline-trees");
+        var app = cachedAnalysis(settings, cachePath);
         var options = new AnalysisOptions(Optional.of(settings), List.of(), List.of(), true, false,
                 Optional.of(repository));
         var run = new AnalysisRun(options, () -> false, ignored -> {});
@@ -115,6 +135,11 @@ class MavenTreeCommandTest {
         assertEquals(Set.of("1.0", "2.0", "3.0"), snapshot.observedVersions().get(key));
         assertEquals(ResolutionEvidence.State.CONFLICT_OMITTED,
                 snapshot.resolution().evidence(conflict, refs.getFirst().id()).state());
+        assertTrue(snapshot.referencesCachedAt().isEmpty());
+        var cached = cachedAnalysis(settings, cachePath).analyze(conflict.getParent(), run);
+        assertTrue(cached.referencesCachedAt().isPresent(), () -> cached.issues().toString());
+        assertEquals(snapshot.references().orElseThrow().outgoing(), cached.references().orElseThrow().outgoing());
+        assertEquals(snapshot.resolution(), cached.resolution());
 
         var managedSnapshot = app.analyze(managed.getParent(), run);
         assertEquals(AnalysisStatus.COMPLETE, managedSnapshot.status(), () -> managedSnapshot.issues().toString());
@@ -126,12 +151,17 @@ class MavenTreeCommandTest {
         assertEquals(-1L, Files.mismatch(managed, fixture.resolve("managed/pom.xml")));
         assertFalse(Files.exists(conflict.getParent().resolve("target")));
 
-        Files.writeString(workspace.resolve("pom.xml"), """
+        Path reactorPom = Files.writeString(workspace.resolve("pom.xml"), """
                 <project>
                   <modelVersion>4.0.0</modelVersion>
                   <groupId>de.mdua.fixture</groupId><artifactId>reactor</artifactId><version>1.0</version>
                   <packaging>pom</packaging>
                   <modules><module>conflict</module><module>managed</module></modules>
+                  <profiles><profile><id>cache-fixture</id>
+                    <activation><file><exists>${basedir}/activate-cache-fixture</exists></file></activation>
+                    <dependencies><dependency><groupId>de.mdua.fixture</groupId><artifactId>a</artifactId>
+                      <version>1.0</version></dependency></dependencies>
+                  </profile></profiles>
                 </project>
                 """);
         Files.writeString(managed, Files.readString(managed).replace("<artifactId>app</artifactId>",
@@ -149,6 +179,49 @@ class MavenTreeCommandTest {
         var reactorRefs = reactor.references().orElseThrow().index().references(key);
         assertEquals(2, reactorRefs.stream().filter(edge -> reactor.resolution().reaches(conflict, edge)).count());
         assertEquals(1, reactorRefs.stream().filter(edge -> reactor.resolution().reaches(managed, edge)).count());
+
+        assertTrue(app.analyze(workspace, run).referencesCachedAt().isPresent());
+        Files.writeString(conflict, Files.readString(conflict).replace("<a.version>2.0", "<a.version>1.0"));
+        var changedModule = app.analyze(workspace, run);
+        assertEquals(AnalysisStatus.COMPLETE, changedModule.status(), () -> changedModule.issues().toString());
+        assertTrue(changedModule.referencesCachedAt().isEmpty());
+        assertEquals("1.0", changedModule.projects().stream().filter(project -> project.path().equals(conflict))
+                .findFirst().orElseThrow().dependencies().getFirst().effectiveVersion());
+
+        var bom = repository.resolve("de/mdua/fixture/bom/1.0/bom-1.0.pom");
+        var originalTimestamp = Files.getLastModifiedTime(bom);
+        Files.writeString(bom, Files.readString(bom).replace("<version>2.0</version>", "<version>3.0</version>"));
+        Files.setLastModifiedTime(bom, originalTimestamp);
+        var changedBom = app.analyze(workspace, run);
+        assertEquals(AnalysisStatus.COMPLETE, changedBom.status(), () -> changedBom.issues().toString());
+        assertTrue(changedBom.referencesCachedAt().isEmpty());
+        var changedRef = changedBom.references().orElseThrow().index().references(key).stream()
+                .filter(edge -> changedBom.resolution().reaches(managed, edge)).findFirst().orElseThrow();
+        assertEquals(Optional.of("3.0"), changedBom.resolution().evidence(managed, changedRef.id()).projectManagedVersion());
+
+        Files.createFile(workspace.resolve("activate-cache-fixture"));
+        var activeProfile = app.analyze(workspace, run);
+        assertEquals(AnalysisStatus.COMPLETE, activeProfile.status(), () -> activeProfile.issues().toString());
+        assertTrue(activeProfile.referencesCachedAt().isEmpty());
+        assertEquals(List.of("a"), activeProfile.projects().stream().filter(project -> project.path().equals(reactorPom))
+                .findFirst().orElseThrow().dependencies().stream().map(dependency -> dependency.artifactId()).toList());
+        assertTrue(app.analyze(workspace, run).referencesCachedAt().isPresent());
+
+        Files.writeString(settings, """
+                <settings><mirrors><mirror><id>central</id><mirrorOf>*</mirrorOf>
+                    <url>https://cache-fixture.invalid/repository</url>
+                </mirror></mirrors></settings>
+                """);
+        var changedRepository = app.analyze(workspace, run);
+        assertEquals(AnalysisStatus.COMPLETE, changedRepository.status(), () -> changedRepository.issues().toString());
+        assertTrue(changedRepository.referencesCachedAt().isEmpty());
+        assertTrue(app.analyze(workspace, run).referencesCachedAt().isPresent());
+    }
+
+    private static ProjectAnalysisService cachedAnalysis(Path settings, Path cache) {
+        return new ProjectAnalysisService(new MavenProjectModels(Optional.of(settings),
+                () -> new MavenInstallation(Optional.of(settings), Optional.empty()),
+                Optional.of(new OfflineTreeCache(cache))));
     }
 
     private static Path copyPom(Path fixture, Path workspace, String name) throws Exception {

@@ -49,7 +49,7 @@ public final class ProjectAnalysisService {
         return new AnalysisSnapshot(root, status, projects, result.issues(), result.localRepository().map(Set::of)
                 .orElseGet(Set::of), modules.isEmpty() ? Optional.empty() : Optional.of(tree.graph()),
                 tree.resolution(), tree.observedVersions(),
-                input.options().offline() || result.offline(), SelectedDependencies.from(modules));
+                input.options().offline() || result.offline(), SelectedDependencies.from(modules), result.cachedAt());
     }
 
     private ProjectTreeReader.Result read(Path root, Path pom, AnalysisRun run) {

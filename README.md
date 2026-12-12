@@ -52,6 +52,12 @@ Steht die Version in einem Maven-Property, zeigt der XML-Diff die Änderung am P
 
 Die installierte Anwendung verwendet das mitgelieferte Maven 3. Beim Start aus dem Quellcode oder dem portablen App-Image sucht sie eine vorhandene Maven-3-Installation über `maven.home`, `MAVEN_HOME`, `M2_HOME` oder `PATH`. Im Offline-Modus müssen das Dependency Plugin und die benötigten Artefakte im lokalen Maven-Repository liegen. Maven darf seinen Repository-Cache ergänzen. Die Baumdatei liegt in einem temporären Ordner und die Projektdateien bleiben unverändert.
 
+### Offline-Cache für transitive Referenzen
+
+Nach einer vollständigen Offline-Analyse speichert die Anwendung den Maven-Baum der Ist-Version unter `~/.mdua/offline-trees/`. Beim nächsten Offline-Lauf kann sie daraus die transitiven Referenzen samt Herkunftspfaden rekonstruieren. Der Analysestatus zeigt bei einem Cache-Treffer den Zeitpunkt des gespeicherten Maven-Laufs.
+
+Die Anwendung prüft die Projektmodelle bei jedem Lauf. Änderungen an Modul-POMs, Parents, BOMs, Profilaktivierung, Maven-Settings oder dem Repository-Bestand führen zu einer neuen Auflösung. Auch Repository-Änderungen außerhalb des Projekts können einen neuen Lauf auslösen. Läuft die Cache-Prüfung bei großen Repositories länger als fünf Sekunden oder sind Eingaben unvollständig oder nicht überprüfbar, verwendet die Anwendung die reguläre Offline-Auflösung. Online führt **Analysieren** weiterhin einen neuen Maven-Lauf mit `-U` aus.
+
 ### Schwachstellen direkter und transitiver Bibliotheken
 
 Nach **Analysieren** prüft der Tab **Schwachstellen** die von Maven ausgewählten Bibliotheksversionen in allen analysierten Modulen. Er zeigt CVE- und Advisory-IDs, CVSS und dokumentierte Fix-Versionen, soweit die Quelle diese liefert. Die Treffer sind nach Modul, Maven-Scope und direkter oder transitiver Einbindung filterbar. Der ausgewählte Treffer zeigt die entsprechenden Maven-Pfade und einen Link zum Advisory.

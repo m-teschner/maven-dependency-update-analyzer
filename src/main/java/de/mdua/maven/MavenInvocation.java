@@ -21,6 +21,11 @@ record MavenInvocation(
         boolean offline,
         boolean refresh,
         List<AnalysisIssue> issues) {
+    MavenInvocation withOffline(boolean value) {
+        return value == offline ? this
+                : new MavenInvocation(baseDirectory, properties, activeProfiles, inactiveProfiles, value, refresh, issues);
+    }
+
     static Path baseDirectory(Path root, Path pom) {
         for (Path directory = pom.getParent(); directory != null; directory = directory.getParent()) {
             if (Files.isDirectory(directory.resolve(".mvn"))) {

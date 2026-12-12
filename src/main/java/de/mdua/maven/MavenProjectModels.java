@@ -32,19 +32,27 @@ import org.codehaus.plexus.component.repository.exception.ComponentLookupExcepti
 public final class MavenProjectModels implements ProjectTreeReader {
     private final Optional<Path> userSettings;
     private final Supplier<MavenInstallation> installation;
+    private final Optional<OfflineTreeCache> offlineCache;
 
     public MavenProjectModels(Optional<Path> userSettings, Optional<Path> globalSettings) {
         this(userSettings, () -> new MavenInstallation(globalSettings, Optional.empty()));
     }
 
     MavenProjectModels(Optional<Path> userSettings, Supplier<MavenInstallation> installation) {
+        this(userSettings, installation, Optional.empty());
+    }
+
+    MavenProjectModels(Optional<Path> userSettings, Supplier<MavenInstallation> installation,
+            Optional<OfflineTreeCache> offlineCache) {
         this.userSettings = userSettings;
         this.installation = installation;
+        this.offlineCache = offlineCache;
     }
 
     public static MavenProjectModels forCurrentUser() {
         Path userSettings = Path.of(System.getProperty("user.home"), ".m2", "settings.xml");
-        return new MavenProjectModels(Optional.of(userSettings), MavenInstallation::detect);
+        var cache = new OfflineTreeCache(Path.of(System.getProperty("user.home"), ".mdua", "offline-trees"));
+        return new MavenProjectModels(Optional.of(userSettings), MavenInstallation::detect, Optional.of(cache));
     }
 
     MavenContext openContext(AnalysisRun run, MavenInvocation invocation, MavenInstallation mavenInstallation)
@@ -67,7 +75,12 @@ public final class MavenProjectModels implements ProjectTreeReader {
 
     MavenTreeCommand.Result readTree(Map<Path, MavenProject> projects, Path pom, MavenInvocation invocation,
             AnalysisRun run, MavenInstallation installation, Path repository) {
-        var command = new MavenTreeCommand(MavenInstallation.cliHome());
+        return readTree(projects, pom, invocation, run, installation, repository, Optional.empty());
+    }
+
+    private MavenTreeCommand.Result readTree(Map<Path, MavenProject> projects, Path pom, MavenInvocation invocation,
+            AnalysisRun run, MavenInstallation installation, Path repository, Optional<OfflineTreeCache> cache) {
+        var command = new MavenTreeCommand(MavenInstallation.cliHome(), cache);
         return command.read(projects, pom, invocation, userSettings(run),
                 installation.globalSettings(), repository, run.cancelled());
     }
@@ -156,11 +169,14 @@ public final class MavenProjectModels implements ProjectTreeReader {
                         projects, context.session().isOffline());
             }
             run.report(Stage.MAVEN_TREE, 0);
-            var tree = run.metrics().measure(Phase.MAVEN_TREE, () -> readTree(resolved, pom, invocation,
-                    run, mavenInstallation, context.localRepository()));
+            boolean offline = context.session().isOffline();
+            var treeInvocation = invocation.withOffline(offline);
+            var cache = offline && issues.isEmpty() ? offlineCache : Optional.<OfflineTreeCache>empty();
+            var tree = run.metrics().measure(Phase.MAVEN_TREE, () -> readTree(resolved, pom, treeInvocation,
+                    run, mavenInstallation, context.localRepository(), cache));
             tree.issue().ifPresent(issues::add);
             return new Result(tree.modules(), issues.stream().distinct().toList(), Optional.of(context.localRepository()), projects,
-                    context.session().isOffline());
+                    offline, tree.cachedAt());
         } catch (MavenContext.InvalidLocalRepositoryException exception) {
             return problem(exception.path().filter(Path::isAbsolute).or(() -> settings).orElse(pom),
                     AnalysisIssue.Code.LOCAL_REPOSITORY_INVALID, OptionalInt.empty());

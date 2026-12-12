@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +20,7 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.apache.maven.model.Plugin;
@@ -29,13 +31,19 @@ final class MavenTreeCommand {
     private static final String PLUGIN = "org.apache.maven.plugins:maven-dependency-plugin";
     private static final String GOAL = PLUGIN + ":3.11.0:tree";
     private static final List<String> FILTER_PROPERTIES = List.of("includes", "excludes", "scope");
-    private static final long MAX_TREE_BYTES = 8L * 1024 * 1024;
+    static final long MAX_TREE_BYTES = 8L * 1024 * 1024;
     private static final Duration TIMEOUT = Duration.ofMinutes(2);
 
     private final Optional<Path> home;
+    private final Optional<OfflineTreeCache> offlineCache;
 
     MavenTreeCommand(Optional<Path> home) {
+        this(home, Optional.empty());
+    }
+
+    MavenTreeCommand(Optional<Path> home, Optional<OfflineTreeCache> offlineCache) {
         this.home = home;
+        this.offlineCache = offlineCache;
     }
 
     Result read(Map<Path, MavenProject> projects, Path pom, MavenInvocation invocation, Optional<Path> settings,
@@ -69,6 +77,18 @@ final class MavenTreeCommand {
             }
             if (launcher == null) {
                 return failed(pom, Code.MAVEN_TREE_UNAVAILABLE);
+            }
+            Supplier<Optional<String>> fingerprint = () -> invocation.offline()
+                    ? offlineCache.flatMap(cache -> OfflineTreeInputs.capture(projects, pom, invocation, repository,
+                            maven, javaExecutable.orElseThrow(), settings, globalSettings, GOAL, cancelled))
+                    : Optional.empty();
+            var before = fingerprint.get();
+            var cached = before.flatMap(value -> offlineCache.orElseThrow().load(pom, value, coordinates, cancelled));
+            if (cached.isPresent()) {
+                return cached.orElseThrow();
+            }
+            if (cancelled.getAsBoolean()) {
+                return new Result(List.of(), Optional.empty());
             }
             temporary = Files.createTempDirectory("mdua-tree-");
             Path tree = temporary.resolve("tree.txt");
@@ -107,6 +127,10 @@ final class MavenTreeCommand {
                     var issue = mavenFailed ? Code.MAVEN_TREE_FAILED
                             : modules.size() != projects.size() ? Code.MAVEN_TREE_INVALID_OUTPUT
                             : warnings.get() ? Code.MAVEN_TREE_WARNINGS : null;
+                    if (issue == null && before.isPresent() && !cancelled.getAsBoolean()
+                            && before.equals(fingerprint.get())) {
+                        offlineCache.orElseThrow().save(pom, before.orElseThrow(), tree, cancelled);
+                    }
                     return new Result(modules, Optional.ofNullable(issue).map(code -> new AnalysisIssue(code, pom)));
                 } catch (IOException exception) {
                     return failed(pom, mavenFailed ? Code.MAVEN_TREE_FAILED : Code.MAVEN_TREE_INVALID_OUTPUT);
@@ -167,7 +191,7 @@ final class MavenTreeCommand {
         return Stream.concat(homes, bins).map(path -> path.resolve(executable)).filter(Files::isRegularFile).findFirst();
     }
 
-    private static List<String> arguments(Path javaExecutable, Path home, Path launcher, Path temporary, Path tree, Path pom,
+    static List<String> arguments(Path javaExecutable, Path home, Path launcher, Path temporary, Path tree, Path pom,
             MavenInvocation invocation, Optional<Path> settings, Optional<Path> globalSettings, Path repository) {
         List<String> arguments = new ArrayList<>(List.of(javaExecutable.toString(), "--enable-native-access=ALL-UNNAMED",
                 "-Dclassworlds.conf=" + home.resolve("bin/m2.conf"), "-Dmaven.home=" + home,
@@ -218,6 +242,9 @@ final class MavenTreeCommand {
         return new Result(List.of(), Optional.of(new AnalysisIssue(code, pom)));
     }
 
-    record Result(List<DependencyTreeGraph.Module> modules, Optional<AnalysisIssue> issue) {
+    record Result(List<DependencyTreeGraph.Module> modules, Optional<AnalysisIssue> issue, Optional<Instant> cachedAt) {
+        Result(List<DependencyTreeGraph.Module> modules, Optional<AnalysisIssue> issue) {
+            this(modules, issue, Optional.empty());
+        }
     }
 }

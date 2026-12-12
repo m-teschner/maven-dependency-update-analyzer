@@ -23,6 +23,9 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -756,6 +759,11 @@ public final class MainController {
         var issues = Stream.concat(modelIssues, referenceIssues).toList();
         String summary = format("scan.summary", messages.getString("analysis." + snapshot.status()),
                 projects.size(), rows.size(), issues.size());
+        if (snapshot.referencesCachedAt().isPresent()) {
+            var formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+                    .withLocale(messages.getLocale()).withZone(ZoneId.systemDefault());
+            summary += " · " + format("scan.referencesCached", formatter.format(snapshot.referencesCachedAt().orElseThrow()));
+        }
         String repositoryStatus = snapshot.localRepositories().isEmpty()
                 ? messages.getString("settings.repository.unavailable")
                 : format("settings.repository.used", snapshot.localRepositories().stream()
