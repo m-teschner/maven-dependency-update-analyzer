@@ -3,9 +3,11 @@ package de.mdua.maven;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Properties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,13 +24,24 @@ class OfflineTreeCacheTest {
                 """);
         var directory = temporary.resolve("cache");
         var cache = new OfflineTreeCache(directory);
-        cache.save(pom, "first", tree, () -> false);
+        Path input = Files.writeString(temporary.resolve("observed.pom"), "original");
+        var originalTimestamp = Files.getLastModifiedTime(input);
+        var properties = new Properties();
+        properties.setProperty("f" + input, OfflineTreeRepositorySpy.fingerprint(input, false));
+        var trace = new StringWriter();
+        properties.store(trace, OfflineTreeRepositorySpy.FORMAT);
+        cache.save(pom, "first", tree, trace.toString(), () -> false);
         assertTrue(cache.load(pom, "second", projects, () -> false).isEmpty());
         assertTrue(cache.load(pom, "first", projects, () -> true).isEmpty());
 
         var hit = new OfflineTreeCache(directory).load(pom, "first", projects, () -> false).orElseThrow();
         assertTrue(hit.cachedAt().isPresent());
         assertEquals("1", hit.modules().getFirst().entries().getFirst().artifact().version());
+        Files.writeString(input, "changed!");
+        assertTrue(cache.load(pom, "first", projects, () -> false).isEmpty());
+        Files.writeString(input, "original");
+        Files.setLastModifiedTime(input, originalTimestamp);
+        assertTrue(cache.load(pom, "first", projects, () -> false).isPresent());
         try (var files = Files.list(directory)) {
             var entry = files.findFirst().orElseThrow();
             Files.writeString(entry, Files.readString(entry).replace("fixture:lib:jar:1", "fixture:lib:jar:2"));

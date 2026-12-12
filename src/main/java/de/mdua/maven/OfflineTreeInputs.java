@@ -2,7 +2,6 @@ package de.mdua.maven;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
@@ -18,7 +17,6 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
@@ -26,6 +24,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.apache.maven.model.ActivationFile;
+import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
 import org.apache.maven.model.io.xpp3.MavenXpp3Reader;
 import org.apache.maven.model.path.DefaultPathTranslator;
@@ -38,13 +37,12 @@ import org.codehaus.plexus.interpolation.InterpolationException;
 import org.codehaus.plexus.util.xml.pull.XmlPullParserException;
 import org.eclipse.aether.repository.RemoteRepository;
 
-/** Fingerprints the offline resolution inputs, including descriptors absent from the final dependency tree. */
+/** Fingerprints the project, profile, settings and toolchain inputs known before Maven starts. */
 final class OfflineTreeInputs {
     private static final int MAX_PATHS = 150_000;
     private static final long MAX_INPUT_BYTES = 256L * 1024 * 1024;
     private static final long MAX_MODEL_BYTES = 4L * 1024 * 1024;
     private static final long VALIDATION_NANOS = Duration.ofSeconds(5).toNanos();
-    private static final Path TREE_PLUGIN = Path.of("org/apache/maven/plugins/maven-dependency-plugin");
     private static final String VARIABLE_OUTPUT_PATH = "${mdua.untracked.tree.output}";
     private final MessageDigest digest = sha256();
     private final long startedAt = System.nanoTime();
@@ -71,6 +69,9 @@ final class OfflineTreeInputs {
         var inputs = new OfflineTreeInputs(invocation, projects.keySet(), cancelled);
         try {
             inputs.record(goal);
+            try (var observer = OfflineTreeTrace.spyBytecode()) {
+                inputs.update(observer.readAllBytes());
+            }
             inputs.record(invocation.baseDirectory().toString());
             inputs.list(invocation.activeProfiles().stream());
             inputs.list(invocation.inactiveProfiles().stream());
@@ -86,18 +87,21 @@ final class OfflineTreeInputs {
             inputs.file(invocation.baseDirectory().resolve(".mvn/maven.config"), true);
             inputs.file(java, true);
             inputs.file(mavenHome.resolve("bin/m2.conf"), true);
-            inputs.directory(mavenHome.resolve("boot"), true);
-            inputs.directory(mavenHome.resolve("lib"), true);
+            inputs.toolchainDirectory(mavenHome.resolve("boot"));
+            inputs.toolchainDirectory(mavenHome.resolve("lib"));
+            inputs.record(repository.toRealPath().toString());
 
             var home = Path.of(System.getProperty("user.home"), ".m2");
             inputs.settings(globalSettings.orElse(mavenHome.resolve("conf/settings.xml")));
             inputs.settings(userSettings.filter(Files::isRegularFile).orElse(home.resolve("settings.xml")));
             inputs.file(home.resolve("settings-security.xml"), true);
-            var fileRepositories = new HashSet<Path>();
             for (var entry : projects.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
                 var project = entry.getValue();
                 inputs.record(MavenProjectModels.coordinates(project));
                 inputs.list(project.getActiveProfiles().stream().map(org.apache.maven.model.Profile::getId));
+                inputs.dependencies(project.getDependencies());
+                var management = project.getDependencyManagement();
+                inputs.dependencies(management == null ? List.of() : management.getDependencies());
                 inputs.projectPom(entry.getKey());
                 for (var parent = project.getParent(); parent != null; parent = parent.getParent()) {
                     if (parent.getFile() != null) {
@@ -109,12 +113,8 @@ final class OfflineTreeInputs {
                         inputs.file(Path.of(dependency.getSystemPath()), false);
                     }
                 }
-                inputs.repositories(project.getRemoteProjectRepositories(), fileRepositories);
-                inputs.repositories(project.getRemotePluginRepositories(), fileRepositories);
-            }
-            inputs.directory(repository, false);
-            for (var remote : fileRepositories.stream().sorted().toList()) {
-                inputs.directory(remote, false);
+                inputs.repositories(project.getRemoteProjectRepositories());
+                inputs.repositories(project.getRemotePluginRepositories());
             }
             inputs.checkTime();
             return Optional.of(HexFormat.of().formatHex(inputs.digest.digest()));
@@ -132,7 +132,7 @@ final class OfflineTreeInputs {
         }
     }
 
-    private void repositories(List<RemoteRepository> repositories, Set<Path> fileRepositories) throws IOException {
+    private void repositories(List<RemoteRepository> repositories) throws IOException {
         if (repositories == null) {
             throw new IOException("Unverifiable repository configuration");
         }
@@ -148,9 +148,19 @@ final class OfflineTreeInputs {
                 record(policy.getUpdatePolicy());
                 record(policy.getChecksumPolicy());
             }
-            if ("file".equalsIgnoreCase(remote.getProtocol())) {
-                fileRepositories.add(Path.of(URI.create(remote.getUrl())));
-            }
+        }
+    }
+
+    private void dependencies(List<Dependency> dependencies) {
+        record(Integer.toString(dependencies.size()));
+        for (var dependency : dependencies) {
+            record(dependency.getManagementKey());
+            record(String.valueOf(dependency.getVersion()));
+            record(String.valueOf(dependency.getScope()));
+            record(String.valueOf(dependency.getSystemPath()));
+            record(Boolean.toString(dependency.isOptional()));
+            list(dependency.getExclusions().stream().flatMap(
+                    exclusion -> Stream.of(exclusion.getGroupId(), exclusion.getArtifactId())));
         }
     }
 
@@ -255,8 +265,7 @@ final class OfflineTreeInputs {
         }
     }
 
-    private void directory(Path path, boolean toolchain)
-            throws IOException, XmlPullParserException, InterpolationException {
+    private void toolchainDirectory(Path path) throws IOException {
         record(path.toString());
         if (Files.notExists(path)) {
             record("absent");
@@ -269,9 +278,6 @@ final class OfflineTreeInputs {
             @Override
             public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attrs) throws IOException {
                 checkPath();
-                if (root.relativize(directory).startsWith(".locks")) {
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
                 if (attrs.isOther()) {
                     throw new IOException("Unverifiable repository directory");
                 }
@@ -291,42 +297,8 @@ final class OfflineTreeInputs {
         files.sort(Comparator.comparing(RepositoryFile::path));
         for (var entry : files) {
             checkTime();
-            Path member = entry.path();
-            String name = member.getFileName().toString().toLowerCase(Locale.ROOT);
-            boolean pom = !toolchain && isPom(member);
-            boolean plugin = root.relativize(member).startsWith(TREE_PLUGIN);
-            byte[] content = file(member, entry.attributes(), toolchain || plugin || pom || name.endsWith(".xml")
-                    || name.endsWith(".repositories") || name.endsWith(".properties") || name.endsWith(".lastUpdated"));
-            if (pom) {
-                repositoryPom(member, root, content);
-            }
+            file(entry.path(), entry.attributes(), true);
         }
-    }
-
-    private void repositoryPom(Path path, Path root, byte[] content)
-            throws IOException, XmlPullParserException, InterpolationException {
-        var model = new MavenXpp3Reader().read(new ByteArrayInputStream(content), false);
-        activations(model, path.getParent());
-        if (model.getParent() == null) {
-            return;
-        }
-        String relative = model.getParent().getRelativePath();
-        if (relative == null || relative.isBlank()) {
-            return;
-        }
-        Path candidate = path.getParent().resolve(relative).normalize();
-        if (!candidate.startsWith(root)) {
-            throw new IOException("Unverifiable external parent");
-        }
-        // A relative parent may be a file with any name, or a directory containing pom.xml.
-        if (!isPom(candidate) && Files.isRegularFile(candidate)) {
-            projectPom(candidate);
-        }
-    }
-
-    private static boolean isPom(Path path) {
-        String name = path.getFileName() == null ? "" : path.getFileName().toString().toLowerCase(Locale.ROOT);
-        return name.endsWith(".pom") || name.equals("pom.xml");
     }
 
     private record RepositoryFile(Path path, BasicFileAttributes attributes) {}

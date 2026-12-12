@@ -56,7 +56,7 @@ Die installierte Anwendung verwendet das mitgelieferte Maven 3. Beim Start aus d
 
 Nach einer vollständigen Offline-Analyse speichert die Anwendung den Maven-Baum der Ist-Version unter `~/.mdua/offline-trees/`. Beim nächsten Offline-Lauf kann sie daraus die transitiven Referenzen samt Herkunftspfaden rekonstruieren. Der Analysestatus zeigt bei einem Cache-Treffer den Zeitpunkt des gespeicherten Maven-Laufs.
 
-Die Anwendung prüft die Projektmodelle bei jedem Lauf. Änderungen an Modul-POMs, Parents, BOMs, Profilaktivierung, Maven-Settings oder dem Repository-Bestand führen zu einer neuen Auflösung. Auch Repository-Änderungen außerhalb des Projekts können einen neuen Lauf auslösen. Läuft die Cache-Prüfung bei großen Repositories länger als fünf Sekunden oder sind Eingaben unvollständig oder nicht überprüfbar, verwendet die Anwendung die reguläre Offline-Auflösung. Online führt **Analysieren** weiterhin einen neuen Maven-Lauf mit `-U` aus.
+Die Anwendung prüft die Projektmodelle bei jedem Lauf. Für den Repository-Abgleich speichert sie die Dateifingerabdrücke der beim Maven-Lauf tatsächlich nachgeschlagenen POMs, Artefakte, Metadaten und Herkunftsdateien. Auch fehlende Kandidaten werden erfasst, etwa noch nicht vorhandene Metadaten eines Versionsbereichs. Änderungen an diesen Eingaben, an der Profilaktivierung oder an den Maven-Settings führen zu einer neuen Auflösung. Änderungen an unbeteiligten Repository-Dateien beeinflussen den Snapshot nicht. Bei unvollständigen oder nicht überprüfbaren Eingaben verwendet die Anwendung die reguläre Offline-Auflösung. Online führt **Analysieren** weiterhin einen neuen Maven-Lauf mit `-U` aus.
 
 ### Schwachstellen direkter und transitiver Bibliotheken
 

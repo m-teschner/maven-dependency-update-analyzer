@@ -48,6 +48,11 @@ final class MavenTreeCommand {
 
     Result read(Map<Path, MavenProject> projects, Path pom, MavenInvocation invocation, Optional<Path> settings,
             Optional<Path> globalSettings, Path repository, BooleanSupplier cancelled) {
+        return read(projects, pom, invocation, settings, globalSettings, repository, cancelled, true);
+    }
+
+    private Result read(Map<Path, MavenProject> projects, Path pom, MavenInvocation invocation, Optional<Path> settings,
+            Optional<Path> globalSettings, Path repository, BooleanSupplier cancelled, boolean tracingAllowed) {
         if (cancelled.getAsBoolean()) {
             return new Result(List.of(), Optional.empty());
         }
@@ -78,7 +83,7 @@ final class MavenTreeCommand {
             if (launcher == null) {
                 return failed(pom, Code.MAVEN_TREE_UNAVAILABLE);
             }
-            Supplier<Optional<String>> fingerprint = () -> invocation.offline()
+            Supplier<Optional<String>> fingerprint = () -> tracingAllowed && invocation.offline()
                     ? offlineCache.flatMap(cache -> OfflineTreeInputs.capture(projects, pom, invocation, repository,
                             maven, javaExecutable.orElseThrow(), settings, globalSettings, GOAL, cancelled))
                     : Optional.empty();
@@ -92,8 +97,11 @@ final class MavenTreeCommand {
             }
             temporary = Files.createTempDirectory("mdua-tree-");
             Path tree = temporary.resolve("tree.txt");
-            var builder = new ProcessBuilder(arguments(javaExecutable.orElseThrow(), maven, launcher, temporary,
-                    tree, pom, invocation, settings, globalSettings, repository)).directory(pom.getParent().toFile());
+            var trace = before.flatMap(unused -> OfflineTreeTrace.prepare(tree.getParent(), projects.keySet()));
+            var arguments = arguments(javaExecutable.orElseThrow(), maven, launcher, temporary,
+                    tree, pom, invocation, settings, globalSettings, repository);
+            trace.ifPresent(observer -> observer.configure(arguments));
+            var builder = new ProcessBuilder(arguments).directory(pom.getParent().toFile());
             builder.redirectErrorStream(true);
             for (String key : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "MAVEN_ARGS")) {
                 builder.environment().remove(key);
@@ -119,6 +127,9 @@ final class MavenTreeCommand {
                     return failed(pom, Code.MAVEN_TREE_FAILED);
                 }
                 boolean mavenFailed = process.exitValue() != 0;
+                if (mavenFailed && trace.filter(observer -> !observer.started()).isPresent()) {
+                    return read(projects, pom, invocation, settings, globalSettings, repository, cancelled, false);
+                }
                 if (!Files.isRegularFile(tree) || Files.size(tree) > MAX_TREE_BYTES) {
                     return failed(pom, mavenFailed ? Code.MAVEN_TREE_FAILED : Code.MAVEN_TREE_INVALID_OUTPUT);
                 }
@@ -127,9 +138,12 @@ final class MavenTreeCommand {
                     var issue = mavenFailed ? Code.MAVEN_TREE_FAILED
                             : modules.size() != projects.size() ? Code.MAVEN_TREE_INVALID_OUTPUT
                             : warnings.get() ? Code.MAVEN_TREE_WARNINGS : null;
-                    if (issue == null && before.isPresent() && !cancelled.getAsBoolean()
+                    if (issue == null && trace.isPresent() && !cancelled.getAsBoolean()
                             && before.equals(fingerprint.get())) {
-                        offlineCache.orElseThrow().save(pom, before.orElseThrow(), tree, cancelled);
+                        var observed = trace.orElseThrow().read(cancelled);
+                        if (observed.isPresent()) {
+                            offlineCache.orElseThrow().save(pom, before.orElseThrow(), tree, observed.orElseThrow(), cancelled);
+                        }
                     }
                     return new Result(modules, Optional.ofNullable(issue).map(code -> new AnalysisIssue(code, pom)));
                 } catch (IOException exception) {
@@ -151,6 +165,10 @@ final class MavenTreeCommand {
         } finally {
             if (temporary != null) {
                 cleanup(temporary.resolve("tree.txt"));
+                cleanup(temporary.resolve("modules.txt"));
+                cleanup(temporary.resolve("inputs.jar"));
+                cleanup(temporary.resolve("inputs.properties"));
+                cleanup(temporary.resolve("inputs.started"));
                 cleanup(temporary);
             }
         }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.mdua.app.AnalysisMetrics.Phase;
 import de.mdua.app.AnalysisOptions;
 import de.mdua.app.AnalysisRun;
 import de.mdua.app.ProjectAnalysisService;
@@ -118,6 +119,9 @@ class MavenTreeCommandTest {
             }
         }
         var workspace = Files.createDirectory(temporary.resolve("project with spaces"));
+        Path unrelatedArtifact = Files.createDirectories(repository.resolve("cache-fixture/unrelated/1"))
+                .resolve("unrelated-1.pom");
+        Files.writeString(unrelatedArtifact, "Unrelated broken POM");
         var conflict = copyPom(fixture, workspace, "conflict");
         var managed = copyPom(fixture, workspace, "managed");
         var cachePath = temporary.resolve("offline-trees");
@@ -136,10 +140,14 @@ class MavenTreeCommandTest {
         assertEquals(ResolutionEvidence.State.CONFLICT_OMITTED,
                 snapshot.resolution().evidence(conflict, refs.getFirst().id()).state());
         assertTrue(snapshot.referencesCachedAt().isEmpty());
+        Files.writeString(unrelatedArtifact, "An unrelated repository change");
         var cached = cachedAnalysis(settings, cachePath).analyze(conflict.getParent(), run);
         assertTrue(cached.referencesCachedAt().isPresent(), () -> cached.issues().toString());
         assertEquals(snapshot.references().orElseThrow().outgoing(), cached.references().orElseThrow().outgoing());
         assertEquals(snapshot.resolution(), cached.resolution());
+
+        assertVersionMetadataInvalidatesCache(fixture, repository, app, run, key);
+        assertTimestampedSnapshotInvalidatesCache(repository, app, run, key);
 
         var managedSnapshot = app.analyze(managed.getParent(), run);
         assertEquals(AnalysisStatus.COMPLETE, managedSnapshot.status(), () -> managedSnapshot.issues().toString());
@@ -216,6 +224,140 @@ class MavenTreeCommandTest {
         assertEquals(AnalysisStatus.COMPLETE, changedRepository.status(), () -> changedRepository.issues().toString());
         assertTrue(changedRepository.referencesCachedAt().isEmpty());
         assertTrue(app.analyze(workspace, run).referencesCachedAt().isPresent());
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "mdua.tree.large.repository", matches = ".+")
+    void reusesGraphWithoutScanningExistingLocalRepository() throws Exception {
+        var repository = Path.of(System.getProperty("mdua.tree.large.repository")).toAbsolutePath();
+        var settings = Optional.ofNullable(System.getProperty("mdua.tree.large.settings")).map(Path::of);
+        Path settingsFile = settings.isPresent() ? settings.orElseThrow()
+                : Files.writeString(temporary.resolve("settings.xml"), "<settings/>");
+        Files.writeString(temporary.resolve("pom.xml"), """
+                <project><modelVersion>4.0.0</modelVersion><groupId>fixture</groupId>
+                  <artifactId>cache-probe</artifactId><version>1</version>
+                  <dependencies><dependency><groupId>org.apache.maven</groupId>
+                    <artifactId>maven-model</artifactId><version>3.9.15</version>
+                  </dependency></dependencies>
+                </project>
+                """);
+        var cache = temporary.resolve("cache");
+        var options = new AnalysisOptions(Optional.of(settingsFile), List.of(), List.of(), true, false,
+                Optional.of(repository));
+        var firstRun = new AnalysisRun(options, () -> false, ignored -> {});
+        var first = cachedAnalysis(settingsFile, cache).analyze(temporary, firstRun);
+        assertEquals(AnalysisStatus.COMPLETE, first.status(), () -> first.issues().toString());
+        var secondRun = new AnalysisRun(options, () -> false, ignored -> {});
+        var second = cachedAnalysis(settingsFile, cache).analyze(temporary, secondRun);
+        assertTrue(second.referencesCachedAt().isPresent(), () -> second.issues().toString());
+        assertEquals(first.references().orElseThrow().outgoing(), second.references().orElseThrow().outgoing());
+        System.out.printf("Maven tree phase: %d ms fresh, %d ms cached%n",
+                firstRun.metrics().snapshot().durations().get(Phase.MAVEN_TREE).toMillis(),
+                secondRun.metrics().snapshot().durations().get(Phase.MAVEN_TREE).toMillis());
+    }
+
+    private void assertVersionMetadataInvalidatesCache(Path fixture, Path repository, ProjectAnalysisService app,
+            AnalysisRun run, ArtifactKey key) throws Exception {
+        Path artifact = repository.resolve("de/mdua/fixture/a");
+        Path metadata = artifact.resolve("maven-metadata-local.xml");
+        Files.copy(fixture.resolve("repository/de/mdua/fixture/a/maven-metadata.xml"), metadata,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Path newVersion = Files.createDirectories(artifact.resolve("4.0")).resolve("a-4.0.pom");
+        Files.writeString(newVersion, Files.readString(artifact.resolve("3.0/a-3.0.pom"))
+                .replace("<version>3.0</version>", "<version>4.0</version>"));
+        Path carrier = Files.createDirectories(repository.resolve("de/mdua/fixture/range-carrier/1"))
+                .resolve("range-carrier-1.pom");
+        Files.writeString(carrier, """
+                <project><modelVersion>4.0.0</modelVersion><groupId>de.mdua.fixture</groupId>
+                  <artifactId>range-carrier</artifactId><version>1</version>
+                  <dependencies><dependency><groupId>de.mdua.fixture</groupId><artifactId>a</artifactId>
+                    <version>[1.0,5.0)</version></dependency></dependencies>
+                </project>
+                """);
+        var range = Files.createDirectory(temporary.resolve("range"));
+        Files.writeString(range.resolve("pom.xml"), """
+                <project><modelVersion>4.0.0</modelVersion><groupId>de.mdua.fixture</groupId>
+                  <artifactId>range-app</artifactId><version>1</version>
+                  <dependencies><dependency><groupId>de.mdua.fixture</groupId><artifactId>range-carrier</artifactId>
+                    <version>1</version></dependency></dependencies>
+                </project>
+                """);
+        Path remoteMetadata = artifact.resolve("maven-metadata-central.xml");
+        Files.deleteIfExists(remoteMetadata);
+        var original = app.analyze(range, run);
+        assertEquals(AnalysisStatus.COMPLETE, original.status(), () -> original.issues().toString());
+        assertEquals(Set.of("3.0"), original.observedVersions().get(key));
+        assertTrue(app.analyze(range, run).referencesCachedAt().isPresent());
+
+        Files.writeString(remoteMetadata, Files.readString(metadata)
+                .replace("<version>3.0</version>", "<version>4.0</version>"));
+        var updated = app.analyze(range, run);
+        assertEquals(AnalysisStatus.COMPLETE, updated.status(), () -> updated.issues().toString());
+        assertTrue(updated.referencesCachedAt().isEmpty());
+        assertEquals(Set.of("4.0"), updated.observedVersions().get(key));
+        assertTrue(app.analyze(range, run).referencesCachedAt().isPresent());
+
+        Path activation = temporary.resolve("activate-external-profile");
+        String path = activation.toString().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        Files.writeString(carrier, Files.readString(carrier).replace("</project>", """
+                <profiles><profile><id>conditional</id>
+                  <activation><file><exists>%s</exists></file></activation>
+                  <dependencies><dependency><groupId>de.mdua.fixture</groupId><artifactId>a</artifactId>
+                    <version>1.0</version></dependency></dependencies>
+                </profile></profiles></project>
+                """.formatted(path)));
+        assertTrue(app.analyze(range, run).referencesCachedAt().isEmpty());
+        assertTrue(app.analyze(range, run).referencesCachedAt().isPresent());
+        Files.createFile(activation);
+        var activated = app.analyze(range, run);
+        assertEquals(AnalysisStatus.COMPLETE, activated.status(), () -> activated.issues().toString());
+        assertTrue(activated.referencesCachedAt().isEmpty());
+        assertEquals(Set.of("1.0"), activated.observedVersions().get(key));
+    }
+
+    private void assertTimestampedSnapshotInvalidatesCache(Path repository, ProjectAnalysisService app, AnalysisRun run,
+            ArtifactKey key) throws Exception {
+        Path version = Files.createDirectories(repository.resolve("de/mdua/fixture/snapshot-carrier/1.0-SNAPSHOT"));
+        String timestamp = "1.0-20261211.100000-1";
+        Path source = version.resolve("snapshot-carrier-" + timestamp + ".pom");
+        Files.deleteIfExists(version.resolve("snapshot-carrier-1.0-SNAPSHOT.pom"));
+        Files.writeString(source, """
+                <project><modelVersion>4.0.0</modelVersion><groupId>de.mdua.fixture</groupId>
+                  <artifactId>snapshot-carrier</artifactId><version>1.0-SNAPSHOT</version>
+                  <dependencies><dependency><groupId>de.mdua.fixture</groupId><artifactId>a</artifactId>
+                    <version>1.0</version></dependency></dependencies>
+                </project>
+                """);
+        Files.writeString(version.resolve("maven-metadata-central.xml"), """
+                <metadata><groupId>de.mdua.fixture</groupId><artifactId>snapshot-carrier</artifactId>
+                  <version>1.0-SNAPSHOT</version><versioning>
+                    <snapshot><timestamp>20261211.100000</timestamp><buildNumber>1</buildNumber></snapshot>
+                    <snapshotVersions><snapshotVersion><extension>pom</extension><value>%s</value>
+                      <updated>20261211100000</updated></snapshotVersion></snapshotVersions>
+                  </versioning>
+                </metadata>
+                """.formatted(timestamp));
+        Path snapshot = Files.createDirectory(temporary.resolve("snapshot"));
+        Files.writeString(snapshot.resolve("pom.xml"), """
+                <project><modelVersion>4.0.0</modelVersion><groupId>de.mdua.fixture</groupId>
+                  <artifactId>snapshot-app</artifactId><version>1</version>
+                  <repositories><repository><id>central</id><url>https://repo.maven.apache.org/maven2</url>
+                    <snapshots><enabled>true</enabled></snapshots></repository></repositories>
+                  <dependencies><dependency><groupId>de.mdua.fixture</groupId><artifactId>snapshot-carrier</artifactId>
+                    <version>1.0-SNAPSHOT</version></dependency></dependencies>
+                </project>
+                """);
+        var original = app.analyze(snapshot, run);
+        assertEquals(AnalysisStatus.COMPLETE, original.status(), () -> original.issues().toString());
+        assertEquals(Set.of("1.0"), original.observedVersions().get(key));
+        app.analyze(snapshot, run); // The first resolution can create the normalized local alias.
+        assertTrue(app.analyze(snapshot, run).referencesCachedAt().isPresent());
+
+        Files.writeString(source, Files.readString(source).replace("<version>1.0</version>", "<version>2.0</version>"));
+        var revised = app.analyze(snapshot, run);
+        assertEquals(AnalysisStatus.COMPLETE, revised.status(), () -> revised.issues().toString());
+        assertTrue(revised.referencesCachedAt().isEmpty());
+        assertEquals(Set.of("2.0"), revised.observedVersions().get(key));
     }
 
     private static ProjectAnalysisService cachedAnalysis(Path settings, Path cache) {
